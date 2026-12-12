@@ -248,6 +248,14 @@ use `SendUserFile`, the login-gated `/stories/[id]` page, or a raw pasted URL;
 all have failed for the user. The `/api/stories/[id]/video` route needs a
 browser session (401 with an API key).
 
+## Libraries + song catalog
+
+Rows belong to a **library** shared by its members (`library_members`); the
+**song catalog** (`catalog_songs` + versioned `lyric_sheets` + `clip_songs`)
+is library-wide. Look lyrics up there instead of asking for them:
+`GET /api/catalog/songs`, `GET /api/catalog/songs/{id}`. See
+`docs/song_catalog.md`.
+
 ## Lyrics (sung audio — align known text, don't transcribe it)
 
 For music, ASR is the wrong tool: it mishears lyrics, drops lines under loud
