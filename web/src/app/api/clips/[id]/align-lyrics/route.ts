@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { currentSungText } from "@/lib/catalog/data";
 
 export const runtime = "nodejs";
 
@@ -16,14 +17,17 @@ export const runtime = "nodejs";
 // [{text, start, end, score}] in clip-local seconds, ready to drop onto a
 // timeline text track. See docs/lyric_alignment.md.
 //
-// Body: { lyrics } — one caption line per line; blank lines and bracketed
+// Body: { lyrics } or { catalog_song_id } (uses that song's current lyric
+// sheet) — one caption line per line; blank lines and bracketed
 // section headings ("[Chorus]") are ignored.
 
 const MAX_LYRICS_CHARS = 20000;
 
 const Body = z.object({
-  lyrics: z.string().min(1).max(MAX_LYRICS_CHARS),
-});
+  lyrics: z.string().min(1).max(MAX_LYRICS_CHARS).optional(),
+  // Use this catalog song's current lyric sheet instead of pasting lyrics.
+  catalog_song_id: z.string().uuid().optional(),
+}).refine((b) => b.lyrics || b.catalog_song_id, "Give lyrics or catalog_song_id");
 
 export async function POST(
   request: Request,
@@ -45,6 +49,14 @@ export async function POST(
   }
   const { supabase } = auth;
 
+  let lyrics = parsed.data.lyrics;
+  if (!lyrics && parsed.data.catalog_song_id) {
+    lyrics = (await currentSungText(supabase, parsed.data.catalog_song_id)) ?? undefined;
+    if (!lyrics) {
+      return NextResponse.json({ error: "That catalog song has no lyrics yet" }, { status: 400 });
+    }
+  }
+
   const { data: clip } = await supabase
     .from("clips")
     .select("id, status")
@@ -58,7 +70,7 @@ export async function POST(
     .from("lyric_alignments")
     .insert({
       clip_id: clipId,
-      lyrics: parsed.data.lyrics,
+      lyrics,
       status: "aligning",
     })
     .select("id")

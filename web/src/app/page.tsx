@@ -55,6 +55,12 @@ export default async function Home() {
         {user && (
           <div className="flex items-center gap-3">
             <Link
+              href="/catalog"
+              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
+            >
+              Songs
+            </Link>
+            <Link
               href="/settings/keys"
               className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
             >

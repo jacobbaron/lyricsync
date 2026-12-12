@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { currentSungText } from "@/lib/catalog/data";
 
 export const runtime = "nodejs";
 
@@ -17,13 +18,14 @@ export const runtime = "nodejs";
 // POST /api/stories/[id]/lyric-captions { alignment_id }, which converts song
 // time to output time through the cut's music bed. See docs/lyric_alignment.md.
 //
-// Body: { lyrics } — one caption line per line; blank lines and bracketed
-// section headings ("[Chorus]") are ignored.
+// Body: { lyrics? } — one caption line per line; blank lines and bracketed
+// section headings ("[Chorus]") are ignored. Omit `lyrics` to use the current
+// lyric sheet of the catalog song this audio file is linked to.
 
 const MAX_LYRICS_CHARS = 20000;
 
 const Body = z.object({
-  lyrics: z.string().min(1).max(MAX_LYRICS_CHARS),
+  lyrics: z.string().min(1).max(MAX_LYRICS_CHARS).optional(),
 });
 
 export async function POST(
@@ -48,7 +50,7 @@ export async function POST(
 
   const { data: song } = await supabase
     .from("songs")
-    .select("id, status")
+    .select("id, status, catalog_song_id")
     .eq("id", songId)
     .maybeSingle();
   if (!song) {
@@ -61,11 +63,25 @@ export async function POST(
     );
   }
 
+  let lyrics = parsed.data.lyrics;
+  if (!lyrics) {
+    const sheet = song.catalog_song_id
+      ? await currentSungText(supabase, song.catalog_song_id)
+      : null;
+    if (!sheet) {
+      return NextResponse.json(
+        { error: "No lyrics given and this audio isn't linked to a catalog song with lyrics" },
+        { status: 400 },
+      );
+    }
+    lyrics = sheet;
+  }
+
   const { data: alignment, error: insertError } = await supabase
     .from("lyric_alignments")
     .insert({
       song_id: songId,
-      lyrics: parsed.data.lyrics,
+      lyrics,
       status: "aligning",
     })
     .select("id")
