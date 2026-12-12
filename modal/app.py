@@ -4,7 +4,8 @@ Deploy:
     modal deploy modal/app.py
 
 Implements:
-    P1-06  transcribe_clip          — Whisper word-level transcription
+    P1-06  transcribe_clip          — word-level transcription (Deepgram Nova-3,
+                                      Whisper large-v3 fallback; see stt.py)
     P1-07  align_and_merge          — WhisperX alignment + global timeline merge
     P1-11  render_story             — ffmpeg multi-clip render
     VIS-01 analyze_visuals          — Gemini timestamped visual description (dev)
@@ -17,7 +18,8 @@ Secrets:
         CLOUDFLARE_R2_SECRET_ACCESS_KEY
         R2_BUCKET_NAME
         R2_ENDPOINT              # e.g. https://<account-id>.r2.cloudflarestorage.com
-        OPENAI_API_KEY
+        DEEPGRAM_API_KEY         # primary transcription (Nova-3); optional —
+                                 # without it Whisper large-v3 on GPU is used
         ANTHROPIC_API_KEY        # Claude story generation
         GEMINI_API_KEY           # Gemini visual analysis (VIS-01)
         MODAL_WEBHOOK_SECRET     # shared with Vercel
@@ -74,13 +76,13 @@ image = (
     .apt_install("ffmpeg")
     .pip_install(
         "fastapi[standard]>=0.115",
-        "openai>=1.40",
         "boto3>=1.34",
         "supabase>=2.10",
     )
     # Modal 1.x no longer automounts sibling modules — add transcript.py explicitly.
     .add_local_file(Path(__file__).parent / "transcript.py", "/root/transcript.py")
     .add_local_file(Path(__file__).parent / "timeline.py", "/root/timeline.py")
+    .add_local_file(Path(__file__).parent / "stt.py", "/root/stt.py")
     # Title-card font for render-time text overlays (drawtext).
     .add_local_file(
         Path(__file__).parent / "assets" / "Montserrat.ttf",
@@ -111,7 +113,6 @@ RENDER_CACHE_DIR = "/render_cache"
 # ---------------------------------------------------------------------------
 
 AUDIO_BITRATE = "64k"
-WHISPER_LIMIT_BYTES = 25 * 1_000_000  # 25 MB hard limit from OpenAI
 
 
 def _r2():
@@ -360,11 +361,78 @@ async def transcribe_clip(request: Request) -> JSONResponse:
     return JSONResponse({"status": "accepted"})
 
 
-@app.function(image=image, secrets=secrets, timeout=600)
-def _transcribe_worker(clip_id: str) -> None:
-    """Downloads clip from R2, extracts audio, calls Whisper, writes result."""
-    from openai import OpenAI
+# ---------------------------------------------------------------------------
+# Speech-to-text: Deepgram Nova-3, with self-hosted Whisper large-v3 fallback
+# ---------------------------------------------------------------------------
 
+# GPU image for the fallback engine. The large-v3 weights are baked in at build
+# time so a cold start doesn't download 3 GB.
+whisper_image = (
+    modal.Image.from_registry(
+        "nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.11"
+    )
+    .apt_install("ffmpeg")
+    .pip_install("faster-whisper>=1.1,<2", "numpy<3")
+    .run_commands(
+        "python -c \"from faster_whisper.utils import download_model; "
+        "download_model('large-v3')\""
+    )
+    .add_local_file(Path(__file__).parent / "stt.py", "/root/stt.py")
+)
+
+
+@app.function(image=whisper_image, gpu="T4", timeout=3600)
+def _whisper_large_v3(audio: bytes) -> dict:
+    """Transcribe 16 kHz mono audio bytes with faster-whisper large-v3."""
+    import numpy as np
+    from faster_whisper import WhisperModel
+
+    import stt
+
+    with tempfile.NamedTemporaryFile(suffix=".mp3") as f:
+        f.write(audio)
+        f.flush()
+        raw = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", f.name, "-f", "s16le",
+             "-ac", "1", "-ar", "16000", "-"],
+            capture_output=True, check=True,
+        ).stdout
+    wav = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+    model = WhisperModel("large-v3", device="cuda", compute_type="float16")
+    segs, info = model.transcribe(wav, **stt.WHISPER_OPTS)
+    return stt.from_faster_whisper(list(segs), info.duration)
+
+
+def _transcribe_audio(audio_path: Path, label: str) -> dict:
+    """Transcribe an extracted 16 kHz mono mp3 → verbose_json-shaped dict.
+
+    Deepgram Nova-3 first (when DEEPGRAM_API_KEY is set); on a missing key or
+    any Deepgram failure, Whisper large-v3 on a Modal GPU. The engine used —
+    and why the fallback ran — is recorded in the result.
+    """
+    import stt
+
+    key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
+    reason = "no DEEPGRAM_API_KEY"
+    if key:
+        try:
+            out = stt.deepgram_transcribe(audio_path, key)
+            print(f"[stt] {label}: deepgram ok, {len(out['words'])} words")
+            return out
+        except Exception as exc:  # noqa: BLE001 — any failure → fallback
+            reason = f"{type(exc).__name__}: {exc}"[:300]
+            print(f"[stt] {label}: deepgram failed ({reason}); using large-v3")
+    else:
+        print(f"[stt] {label}: {reason}; using large-v3")
+    out = _whisper_large_v3.remote(audio_path.read_bytes())
+    out["fallback_reason"] = reason
+    print(f"[stt] {label}: large-v3 ok, {len(out['words'])} words")
+    return out
+
+
+@app.function(image=image, secrets=secrets, timeout=3600)
+def _transcribe_worker(clip_id: str) -> None:
+    """Downloads clip from R2, extracts audio, transcribes, writes result."""
     sb = _supabase()
     r2 = _r2()
     bucket = os.environ["R2_BUCKET_NAME"]
@@ -415,28 +483,11 @@ def _transcribe_worker(clip_id: str) -> None:
                 stderr=subprocess.DEVNULL,
             )
 
-            # 3. Guard 25 MB Whisper limit
+            # 3-4. Transcribe with word-level timestamps (no size cap:
+            # Deepgram takes up to 2 GB, large-v3 runs on our own GPU).
             audio_size = audio_path.stat().st_size
-            if audio_size > WHISPER_LIMIT_BYTES:
-                msg = (
-                    f"Audio is {audio_size / 1e6:.1f} MB after extraction "
-                    f"(Whisper limit 25 MB). Chunked transcription not yet "
-                    f"supported — shorten the clip or split it manually."
-                )
-                _set_clip(sb, clip_id, status="error", error_message=msg)
-                return
-
-            # 4. Whisper transcription with word-level timestamps
-            print(f"[transcribe] sending {audio_size / 1e6:.1f} MB to Whisper")
-            client = OpenAI()
-            with audio_path.open("rb") as f:
-                resp = client.audio.transcriptions.create(
-                    file=f,
-                    model="whisper-1",
-                    response_format="verbose_json",
-                    timestamp_granularities=["word", "segment"],
-                )
-            transcript = resp.model_dump()
+            print(f"[transcribe] transcribing {audio_size / 1e6:.1f} MB")
+            transcript = _transcribe_audio(audio_path, f"clip {clip_id}")
 
             # 5. Upload transcript.json to R2
             transcript_key = (
@@ -910,10 +961,12 @@ def _align_worker(
                     if "start" in s and "end" in s
                 ]
                 wav = whisperx.load_audio(str(audio_path))
+                # No speech (the transcriber correctly returned nothing):
+                # skip alignment rather than hand whisperx an empty list.
                 aligned = whisperx.align(
                     segments, model_a, metadata, wav, "cpu",
                     return_char_alignments=False,
-                )
+                ) if segments else {"segments": [], "word_segments": []}
 
                 # Speaker diarization: assign a per-clip speaker label to each
                 # aligned word in place. Best-effort — failures must not abort
@@ -1093,10 +1146,10 @@ def _align_worker(
 lyric_image = (
     align_base
     .run_commands("python -c \"import nltk; nltk.download('punkt_tab')\"")
-    # Song-level alignment transcribes the master once for anchors, through
-    # the same Whisper API the clip transcription worker uses.
-    .pip_install("openai>=1.40")
     .add_local_file(Path(__file__).parent / "transcript.py", "/root/transcript.py")
+    # Song-level alignment transcribes the master once for anchors, through
+    # the same engine (_transcribe_audio) the clip transcription worker uses.
+    .add_local_file(Path(__file__).parent / "stt.py", "/root/stt.py")
     .add_local_file(Path(__file__).parent / "timeline.py", "/root/timeline.py")
     .add_local_file(Path(__file__).parent / "lyric_align.py", "/root/lyric_align.py")
 )
@@ -1130,8 +1183,9 @@ def _song_anchor_words(sb, r2, bucket: str, song: dict, audio_path: Path,
     """ASR anchor words for a song, transcribing it once and caching the result.
 
     Songs have no transcript of their own (clips get one at upload), so the
-    first song-level lyric alignment runs the master through Whisper — the same
-    API call as _transcribe_worker — and stores it at songs.transcript_r2_key.
+    first song-level lyric alignment runs the master through the same engine as
+    _transcribe_worker (_transcribe_audio) and stores it at
+    songs.transcript_r2_key.
     The words are anchor evidence only; none of their text reaches a caption.
     """
     tpath = tmp / "song_transcript.json"
@@ -1140,8 +1194,6 @@ def _song_anchor_words(sb, r2, bucket: str, song: dict, audio_path: Path,
         r2.download_file(bucket, key, str(tpath))
         data = json.loads(tpath.read_text())
     else:
-        from openai import OpenAI
-
         mp3 = tmp / "song_asr.mp3"
         subprocess.run(
             [
@@ -1152,16 +1204,7 @@ def _song_anchor_words(sb, r2, bucket: str, song: dict, audio_path: Path,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        if mp3.stat().st_size > WHISPER_LIMIT_BYTES:
-            raise ValueError("song audio exceeds the Whisper upload limit")
-        with mp3.open("rb") as f:
-            resp = OpenAI().audio.transcriptions.create(
-                file=f,
-                model="whisper-1",
-                response_format="verbose_json",
-                timestamp_granularities=["word", "segment"],
-            )
-        data = resp.model_dump()
+        data = _transcribe_audio(mp3, f"song {song['id']}")
         key = f"projects/{song['project_id']}/songs/{song['id']}/transcript.json"
         r2.put_object(
             Bucket=bucket, Key=key, Body=json.dumps(data).encode(),
