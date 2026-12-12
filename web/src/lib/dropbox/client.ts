@@ -55,15 +55,28 @@ export interface TokenResponse {
 
 async function tokenRequest(form: Record<string, string>): Promise<TokenResponse> {
   const { appKey, appSecret } = requireDropboxConfig();
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: {
-      Authorization: basicAuth(appKey, appSecret),
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams(form).toString(),
-  });
-  const text = await res.text();
+  // Dropbox can 429 / 5xx transiently — notably on a first sign-in while it
+  // creates the app folder ("fs_mount_transition"). Back off and retry.
+  let res: Response;
+  let text: string;
+  let attempt = 0;
+  for (;;) {
+    res = await fetch(TOKEN_URL, {
+      method: "POST",
+      headers: {
+        Authorization: basicAuth(appKey, appSecret),
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams(form).toString(),
+    });
+    text = await res.text();
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable || attempt >= 4) break;
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const waitMs = retryAfter > 0 ? Math.min(retryAfter, 10) * 1000 : 500 * 2 ** attempt;
+    await new Promise((r) => setTimeout(r, waitMs));
+    attempt++;
+  }
   if (!res.ok) throw new Error(`Dropbox token request failed (${res.status}): ${text.slice(0, 300)}`);
   return JSON.parse(text) as TokenResponse;
 }
