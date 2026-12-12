@@ -474,3 +474,19 @@ screen instead of the face, it's a blurry pan, it's sideways/letterboxed).
 - **Deploy reality:** Modal renders from whatever's on `main` (deploy-modal.yml).
   Check `mcp__github__actions_list resource_id=deploy-modal.yml` for the
   deployed commit before assuming a branch's `modal/` is what's live.
+
+## Dropbox ingest (auto-import from a connected Dropbox)
+
+Each person connects their own Dropbox on **Settings → Dropbox**
+(`/settings/dropbox`). The Dropbox app uses **App folder** access, so the token
+only sees `Apps/LyricSync`. Flow: Dropbox webhook `POST /api/webhooks/dropbox`
+(HMAC-checked) or Modal's 15-minute `dropbox_poll` → `POST
+/api/integrations/dropbox/poll` → `web/src/lib/dropbox/sync.ts` lists changes
+from the stored cursor, records each file in `ingest_items` (deduped per
+source on `content_hash`), and sends each new video to Modal `ingest_copy`
+→ `_ingest_worker` (stream download → R2 multipart → clip row →
+`_transcribe_worker`). Retention `relay` deletes the Dropbox file after a
+verified copy; `keep` leaves it. Clips land in the chosen project or an
+auto-created "Inbox". Env: `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` (Vercel);
+`MODAL_INGEST_URL` optional (derived from `MODAL_TRANSCRIBE_URL`). Debug:
+`select * from ingest_items order by created_at desc`.
