@@ -4478,3 +4478,168 @@ def _analyze_clip_audio_worker(clip_id: str) -> None:
             f"{len(intervals)} speech intervals, {len(words)} words"
         )
 
+
+
+# ---------------------------------------------------------------------------
+# Dropbox ingest (roadmap 4.2): copy a new file from a connected Dropbox into
+# R2, create the clip, and start the normal transcribe chain.
+#
+# Vercel owns the Dropbox side (OAuth, webhook, list_folder cursor, dedupe on
+# content_hash — web/src/lib/dropbox/sync.ts) and sends one item at a time with
+# a short-lived access token. This worker does the heavy part: a streamed
+# download to local disk and a multipart upload to R2 (no 5 GB single-PUT cap,
+# nothing large passes through Vercel).
+# ---------------------------------------------------------------------------
+
+INGEST_VIDEO_CONTENT_TYPES = {
+    "mov": "video/quicktime",
+    "mp4": "video/mp4",
+    "m4v": "video/x-m4v",
+    "mkv": "video/x-matroska",
+    "webm": "video/webm",
+}
+
+
+def _ingest_ext(name: str) -> str:
+    """Lower-case, alnum-only extension (matches the web upload route)."""
+    import re
+    suffix = Path(name).suffix.lstrip(".").lower()
+    return re.sub(r"[^a-z0-9]", "", suffix) or "bin"
+
+
+def _set_ingest_item(sb, item_id: str, **fields) -> None:
+    fields["updated_at"] = datetime.utcnow().isoformat() + "Z"
+    sb.table("ingest_items").update(fields).eq("id", item_id).execute()
+
+
+@app.function(image=image, secrets=secrets, timeout=60)
+@modal.fastapi_endpoint(method="POST")
+async def ingest_copy(request: Request) -> JSONResponse:
+    secret = request.headers.get("x-webhook-secret", "")
+    expected = os.environ.get("MODAL_WEBHOOK_SECRET", "")
+    if not expected or secret != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    body = await request.json()
+    item_id = body.get("item_id")
+    project_id = body.get("project_id")
+    token = body.get("access_token")
+    retention = body.get("retention", "keep")
+    if not item_id or not project_id or not token:
+        raise HTTPException(status_code=400, detail="item_id, project_id, access_token required")
+    await _ingest_worker.spawn.aio(item_id, project_id, token, retention)
+    return JSONResponse({"status": "accepted"})
+
+
+@app.function(image=image, secrets=secrets, timeout=3600)
+def _ingest_worker(item_id: str, project_id: str, access_token: str, retention: str) -> None:
+    import httpx
+
+    sb = _supabase()
+    r2 = _r2()
+    bucket = os.environ["R2_BUCKET_NAME"]
+
+    row = sb.table("ingest_items").select(
+        "id, external_id, name, size, status, clip_id"
+    ).eq("id", item_id).maybe_single().execute()
+    if not row or not row.data:
+        print(f"[ingest] item {item_id} not found")
+        return
+    item = row.data
+    if item["status"] == "done":
+        print(f"[ingest] item {item_id} already done")
+        return
+
+    clip_id = None
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ext = _ingest_ext(item["name"])
+            local = Path(tmpdir) / f"original.{ext}"
+
+            # 1. Stream the file down from Dropbox.
+            print(f"[ingest] downloading {item['name']} ({item.get('size')} bytes)")
+            with httpx.stream(
+                "POST",
+                "https://content.dropboxapi.com/2/files/download",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Dropbox-API-Arg": json.dumps({"path": item["external_id"]}),
+                },
+                timeout=httpx.Timeout(60.0, read=600.0),
+            ) as resp:
+                if resp.status_code != 200:
+                    raise RuntimeError(
+                        f"Dropbox download failed ({resp.status_code}): {resp.read()[:300]!r}"
+                    )
+                with open(local, "wb") as fh:
+                    for chunk in resp.iter_bytes(8 * 1024 * 1024):
+                        fh.write(chunk)
+            got = local.stat().st_size
+            if item.get("size") and got != item["size"]:
+                raise RuntimeError(f"size mismatch: got {got}, expected {item['size']}")
+
+            # 2. Create the clip row, then upload to its key (multipart via boto3).
+            ins = sb.table("clips").insert(
+                {"project_id": project_id, "filename": item["name"]}
+            ).execute()
+            clip_id = ins.data[0]["id"]
+            key = f"projects/{project_id}/clips/{clip_id}/original.{ext}"
+            r2.upload_file(
+                str(local), bucket, key,
+                ExtraArgs={"ContentType": INGEST_VIDEO_CONTENT_TYPES.get(ext, "application/octet-stream")},
+            )
+            head = r2.head_object(Bucket=bucket, Key=key)
+            if int(head["ContentLength"]) != got:
+                raise RuntimeError("R2 object size does not match the download")
+
+        # 3. Hand off to the same chain a web upload uses.
+        _set_clip(sb, clip_id, r2_key=key, status="transcribing")
+        sb.table("projects").update(
+            {"status": "transcribing", "error_message": None}
+        ).eq("id", project_id).in_(
+            "status", ["uploading", "transcribed", "stories_ready", "done", "error"]
+        ).execute()
+        _transcribe_worker.spawn(clip_id)
+        _set_ingest_item(sb, item_id, status="done", clip_id=clip_id, error=None)
+        print(f"[ingest] {item['name']} → clip {clip_id}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ingest] item {item_id} failed: {exc}")
+        if clip_id:
+            try:
+                sb.table("clips").delete().eq("id", clip_id).execute()
+            except Exception:  # noqa: BLE001
+                pass
+        _set_ingest_item(sb, item_id, status="error", error=str(exc)[:1000])
+        return
+
+    # 4. Relay mode: the bucket now holds a verified copy, so free the space.
+    if retention == "relay":
+        try:
+            r = httpx.post(
+                "https://api.dropboxapi.com/2/files/delete_v2",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"path": item["external_id"]},
+                timeout=60.0,
+            )
+            if r.status_code == 200:
+                _set_ingest_item(sb, item_id, deleted_from_source=True)
+            else:
+                print(f"[ingest] relay delete failed ({r.status_code}): {r.text[:200]}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ingest] relay delete error: {exc}")
+
+
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(minutes=15))
+def dropbox_poll() -> None:
+    """Safety net for missed Dropbox webhooks: ask Vercel to sync every source."""
+    import httpx
+
+    base = os.environ.get("LYRICSYNC_BASE_URL", "https://lyricsync-ten.vercel.app").rstrip("/")
+    try:
+        r = httpx.post(
+            f"{base}/api/integrations/dropbox/poll",
+            headers={"x-webhook-secret": os.environ.get("MODAL_WEBHOOK_SECRET", "")},
+            timeout=300.0,
+        )
+        print(f"[dropbox_poll] {r.status_code} {r.text[:500]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dropbox_poll] failed: {exc}")

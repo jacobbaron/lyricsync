@@ -37,6 +37,8 @@ def _load_app():
     modal_stub.Volume = MagicMock()
     modal_stub.fastapi_endpoint = lambda **kw: (lambda f: f)
     modal_stub.Mount = MagicMock()
+    modal_stub.Period = MagicMock()
+    modal_stub.Cron = MagicMock()
     modal_stub.FilePatternMatcher = MagicMock()
     modal_stub.NetworkFileSystem = MagicMock()
     modal_stub.CloudBucketMount = MagicMock()

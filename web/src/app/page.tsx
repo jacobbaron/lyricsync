@@ -61,6 +61,12 @@ export default async function Home() {
               Songs
             </Link>
             <Link
+              href="/settings/dropbox"
+              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
+            >
+              Dropbox
+            </Link>
+            <Link
               href="/settings/keys"
               className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
             >
