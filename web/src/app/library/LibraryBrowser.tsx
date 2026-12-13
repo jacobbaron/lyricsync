@@ -11,6 +11,8 @@ import type {
   TagNode,
   TextMatch,
 } from "@/lib/library/browse";
+import { ShareClips } from "./ShareClips";
+import type { ClipRef } from "./useClipShare";
 
 type Row = LibraryClip & { match: TextMatch | null };
 interface IndexInfo {
@@ -120,6 +122,16 @@ export function LibraryBrowser() {
   const [open, setOpen] = useState<Row | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Select mode: tap cards to pick clips to send to the phone (Share sheet).
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ClipRef[]>([]);
+  const pickedIds = useMemo(() => new Set(picked.map((c) => c.id)), [picked]);
+  const togglePick = (c: Row) =>
+    setPicked((cur) => (cur.some((x) => x.id === c.id) ? cur.filter((x) => x.id !== c.id) : [...cur, { id: c.id, filename: c.filename }]));
+  const endSelect = () => {
+    setSelecting(false);
+    setPicked([]);
+  };
   const reqId = useRef(0);
 
   const setParams = useCallback(
@@ -355,8 +367,21 @@ export function LibraryBrowser() {
   ];
 
   const renderCard = (c: Row) => (
-    <li key={c.id} className="flex flex-col rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
-      <button type="button" onClick={() => setOpen(c)} className="relative block bg-zinc-100 dark:bg-zinc-800 aspect-video">
+    <li
+      key={c.id}
+      className={`flex flex-col rounded-xl border overflow-hidden bg-white dark:bg-zinc-900 ${
+        selecting && pickedIds.has(c.id)
+          ? "border-blue-600 ring-2 ring-blue-600"
+          : "border-zinc-200 dark:border-zinc-800"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => (selecting ? togglePick(c) : setOpen(c))}
+        aria-pressed={selecting ? pickedIds.has(c.id) : undefined}
+        aria-label={selecting ? `Select ${c.filename ?? "clip"}` : undefined}
+        className="relative block bg-zinc-100 dark:bg-zinc-800 aspect-video"
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={`/api/clips/${c.id}/thumbnail${c.match?.timestamp != null ? `?t=${Math.max(0.1, c.match.timestamp)}` : ""}`}
@@ -373,6 +398,16 @@ export function LibraryBrowser() {
         {c.match?.timestamp != null && (
           <span className="absolute bottom-1.5 left-1.5 rounded bg-yellow-300 px-1.5 py-0.5 text-[11px] text-black tabular-nums">
             @ {fmtDur(c.match.timestamp)}
+          </span>
+        )}
+        {selecting && (
+          <span
+            className={`absolute top-2 left-2 flex h-7 w-7 items-center justify-center rounded-full border-2 text-sm font-bold ${
+              pickedIds.has(c.id) ? "border-blue-600 bg-blue-600 text-white" : "border-white bg-black/30 text-transparent"
+            }`}
+            aria-hidden
+          >
+            ✓
           </span>
         )}
       </button>
@@ -506,7 +541,18 @@ export function LibraryBrowser() {
               clear all
             </button>
           ) : null}
-          <label className="ml-auto flex items-center gap-1.5 text-xs text-zinc-500">
+          <button
+            type="button"
+            onClick={() => (selecting ? endSelect() : setSelecting(true))}
+            className={`ml-auto rounded-full px-3 py-1 text-xs font-medium ${
+              selecting
+                ? "bg-blue-600 text-white"
+                : "border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200"
+            }`}
+          >
+            {selecting ? "Done" : "Select to share"}
+          </button>
+          <label className="flex items-center gap-1.5 text-xs text-zinc-500">
             Sort
             <select
               value={sort || (qParam ? "relevance" : "newest")}
@@ -528,10 +574,36 @@ export function LibraryBrowser() {
         {data && data.clips.length === 0 && !loading && (
           <p className="py-12 text-center text-sm text-zinc-500">No clips match. Try removing a filter.</p>
         )}
-        <ul className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+        {selecting && (
+          <p className="-mt-2 text-xs text-zinc-500">
+            Tap clips to pick them, then Share to save them to your phone or send them to Edits.
+          </p>
+        )}
+        <ul className={`grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 ${selecting ? "pb-40" : ""}`}>
           {data?.clips.map((c) => renderCard(c))}
         </ul>
       </section>
+
+      {selecting && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-w-3xl flex-col gap-2">
+            <div className="flex items-center gap-3 text-sm">
+              <span className="font-medium tabular-nums">
+                {picked.length ? `${picked.length} selected` : "Tap clips to select"}
+              </span>
+              {picked.length > 0 && (
+                <button type="button" onClick={() => setPicked([])} className="text-xs text-zinc-500 underline">
+                  Clear
+                </button>
+              )}
+              <button type="button" onClick={endSelect} className="ml-auto text-xs text-zinc-500 underline">
+                Cancel
+              </button>
+            </div>
+            <ShareClips clips={picked} />
+          </div>
+        </div>
+      )}
 
       {open && <ClipModal clip={open} tagById={tagById} onClose={() => setOpen(null)} onTag={(id) => { setOpen(null); toggleParam("tag", id); }} />}
     </div>
@@ -603,6 +675,7 @@ function ClipModal({
               ✕
             </button>
           </div>
+          <ShareClips clips={[{ id: clip.id, filename: clip.filename }]} compact />
           <Link href={`/projects/${clip.project_id}`} className="text-xs text-zinc-500 underline">
             Open project “{clip.project_name}”
           </Link>
