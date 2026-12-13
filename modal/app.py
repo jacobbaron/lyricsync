@@ -1842,6 +1842,7 @@ VISUAL_VARIANTS: dict[str, dict] = {
         "fps": 3,
         "needs_transcript": True,
         "store_summary": True,
+        "use_library_context": True,
     },
 }
 DEFAULT_VISUAL_VARIANT = "v2"
@@ -2034,6 +2035,164 @@ async def analyze_visuals(request: Request) -> JSONResponse:
     return JSONResponse({"status": "accepted"})
 
 
+# Tag kinds that name a recurring "who/what" — fed to Gemini as entities so the
+# clip summary can say "Jacob and George" instead of "a man and a cat".
+_ENTITY_TAG_KINDS = ("person", "pet", "place", "brand")
+_LYRICS_EXCERPT_CHARS = 400
+
+
+def _load_library_context(sb, clip: dict) -> dict:
+    """What the clip's library already knows, for the visual-analysis prompt
+    (see visual.format_library_context): the project name, the recurring
+    people/pets/places/brands from the tag taxonomy (with their definitions),
+    the tags and songs already confirmed on this clip, the song catalog with a
+    lyric excerpt per song, and the active topic vocabulary.
+
+    Everything comes from the DB (no names in code), so the context grows as
+    the librarian and people curate tags. Best-effort per query: a failure
+    just leaves that part out.
+    """
+    ctx: dict = {}
+    clip_id = clip["id"]
+    library_id = clip.get("library_id")
+
+    try:
+        if clip.get("project_id"):
+            pr = sb.table("projects").select("name").eq("id", clip["project_id"]).limit(1).execute()
+            if pr.data:
+                ctx["project"] = pr.data[0].get("name")
+        if library_id:
+            lb = sb.table("libraries").select("name").eq("id", library_id).limit(1).execute()
+            if lb.data:
+                ctx["library"] = lb.data[0].get("name")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[library-context] project/library lookup failed: {exc}")
+
+    tags: list[dict] = []
+    if library_id:
+        try:
+            tags = (
+                sb.table("tags")
+                .select("id, parent_id, name, kind, definition, aliases, status")
+                .eq("library_id", library_id)
+                .execute()
+                .data
+                or []
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[library-context] tags lookup failed: {exc}")
+    by_id = {t["id"]: t for t in tags}
+
+    def path(t: dict | None) -> str:
+        parts: list[str] = []
+        seen: set[str] = set()
+        while t and t["id"] not in seen:
+            seen.add(t["id"])
+            parts.append(t["name"])
+            t = by_id.get(t.get("parent_id"))
+        return " / ".join(reversed(parts))
+
+    active = [t for t in tags if t.get("status") == "active"]
+    parents = {t.get("parent_id") for t in active if t.get("parent_id")}
+    ctx["entities"] = [
+        {
+            "name": t["name"],
+            "kind": t["kind"],
+            "definition": t.get("definition"),
+            "aliases": t.get("aliases") or [],
+        }
+        for t in active
+        if t.get("kind") in _ENTITY_TAG_KINDS
+        # skip pure grouping roots ("People", "Pets") but keep a parent that
+        # is a real thing with a definition ("SLL Creative")
+        and (t["id"] not in parents or t.get("definition"))
+    ]
+    ctx["vocabulary"] = sorted(
+        path(t) for t in active
+        if t["id"] not in parents
+        and t.get("kind") in ("topic", "activity")
+        and t.get("parent_id")
+    )
+
+    try:
+        ct = (
+            sb.table("clip_tags")
+            .select("tag_id, start_s")
+            .eq("clip_id", clip_id)
+            .eq("status", "approved")
+            .execute()
+            .data
+            or []
+        )
+        seen_tags: set[str] = set()
+        clip_tags = []
+        for row in ct:
+            t = by_id.get(row["tag_id"])
+            if not t or row.get("start_s") is not None or t["id"] in seen_tags:
+                continue
+            seen_tags.add(t["id"])
+            clip_tags.append({
+                "path": path(t), "name": t["name"], "kind": t["kind"],
+                "definition": t.get("definition"),
+            })
+        ctx["clip_tags"] = clip_tags
+    except Exception as exc:  # noqa: BLE001
+        print(f"[library-context] clip_tags lookup failed: {exc}")
+
+    if library_id:
+        try:
+            songs = (
+                sb.table("catalog_songs")
+                .select("id, title, aliases")
+                .eq("library_id", library_id)
+                .order("title")
+                .execute()
+                .data
+                or []
+            )
+            sheets: dict = {}
+            if songs:
+                rows = (
+                    sb.table("lyric_sheets")
+                    .select("song_id, sung_text, raw_text")
+                    .in_("song_id", [s["id"] for s in songs])
+                    .eq("is_current", True)
+                    .execute()
+                    .data
+                    or []
+                )
+                sheets = {
+                    r["song_id"]: (r.get("sung_text") or r.get("raw_text") or "")
+                    for r in rows
+                }
+            ctx["songs"] = [
+                {
+                    "title": s["title"],
+                    "aliases": s.get("aliases") or [],
+                    "lyrics": " / ".join(
+                        ln.strip() for ln in sheets.get(s["id"], "").splitlines() if ln.strip()
+                    )[:_LYRICS_EXCERPT_CHARS],
+                }
+                for s in songs
+            ]
+            cs = (
+                sb.table("clip_songs")
+                .select("song_id")
+                .eq("clip_id", clip_id)
+                .eq("status", "confirmed")
+                .execute()
+                .data
+                or []
+            )
+            titles = {s["id"]: s["title"] for s in songs}
+            ctx["clip_songs"] = sorted(
+                {titles[r["song_id"]] for r in cs if r["song_id"] in titles}
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[library-context] songs lookup failed: {exc}")
+
+    return ctx
+
 @app.function(image=analyze_image, secrets=secrets, timeout=1800)
 def _analyze_worker(analysis_id: str) -> None:
     """Visual analysis worker (VIS-01).
@@ -2080,7 +2239,8 @@ def _analyze_worker(analysis_id: str) -> None:
     _set_analysis(sb, analysis_id, status="analyzing")
 
     clip_row = sb.table("clips").select(
-        "id, r2_key, filename, project_id, duration_secs, transcript_r2_key"
+        "id, r2_key, filename, project_id, library_id, duration_secs, "
+        "transcript_r2_key, visual_description_source"
     ).eq("id", clip_id).limit(1).execute()
     if not clip_row.data:
         _set_analysis(
@@ -2161,11 +2321,25 @@ def _analyze_worker(analysis_id: str) -> None:
                     + ", ".join(sorted(signals)) if signals else "no grounding signals found"
                 )
 
+            # What the library already knows (people, pets, songs, tags,
+            # this clip's confirmed tags), so the summary names things
+            # instead of describing strangers.
+            library_context = None
+            if variant.get("use_library_context"):
+                library_context = _load_library_context(sb, clip)
+                debug["library_context"] = library_context
+                step(
+                    f"loaded library context: {len(library_context.get('entities') or [])} "
+                    f"entities, {len(library_context.get('clip_tags') or [])} clip tags, "
+                    f"{len(library_context.get('songs') or [])} songs"
+                )
+
             prompt = build_prompt(
                 duration,
                 strategy=variant["strategy"],
                 transcript_text=transcript_text,
                 signals=signals,
+                library_context=library_context,
             )
             debug["model"] = variant["model"]
             debug["prompt"] = prompt
@@ -2276,11 +2450,18 @@ def _analyze_worker(analysis_id: str) -> None:
 
             # For the coarse "context" pass, store the summary on the clip so
             # downstream story generation can reference it next to the transcript.
+            # A description the librarian or a person wrote is kept: a
+            # re-analysis only replaces Gemini's own (or an empty) one.
             if variant.get("store_summary") and visual.get("summary"):
-                sb.table("clips").update(
-                    {"visual_description": visual["summary"]}
-                ).eq("id", clip_id).execute()
-                step("stored clip visual_description")
+                src = clip.get("visual_description_source")
+                if src in (None, "gemini"):
+                    sb.table("clips").update(
+                        {"visual_description": visual["summary"],
+                         "visual_description_source": "gemini"}
+                    ).eq("id", clip_id).execute()
+                    step("stored clip visual_description")
+                else:
+                    step(f"kept {src}-written visual_description")
 
             step("done ✓")
 

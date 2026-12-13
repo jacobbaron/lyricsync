@@ -6,9 +6,13 @@ import { deleteObjects, deletePrefix, getObjectText, putObjectJson } from "@/lib
 
 export const runtime = "nodejs";
 
-const PatchBody = z.object({
-  status: z.literal("uploading_complete"),
-});
+// Either mark an upload complete, or (a person) rewrite the clip's
+// description. A human-written description is never overwritten by a Gemini
+// re-analysis or the librarian.
+const PatchBody = z.union([
+  z.object({ status: z.literal("uploading_complete") }),
+  z.object({ visual_description: z.string().trim().min(1).max(1000) }),
+]);
 
 export async function PATCH(
   request: Request,
@@ -33,9 +37,13 @@ export async function PATCH(
 
   const { data, error } = await supabase
     .from("clips")
-    .update({ status: parsed.data.status })
+    .update(
+      "status" in parsed.data
+        ? { status: parsed.data.status }
+        : { visual_description: parsed.data.visual_description, visual_description_source: "human" },
+    )
     .eq("id", clipId)
-    .select("id, status")
+    .select("status" in parsed.data ? "id, status" : "id, visual_description, visual_description_source")
     .maybeSingle();
 
   if (error) {

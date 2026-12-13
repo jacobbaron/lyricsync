@@ -51,7 +51,7 @@ session, and are scoped to the caller's libraries by RLS.
 | route | what |
 |---|---|
 | `GET /api/librarian/queue` | new clips not yet covered (created after `libraries.librarian_since`, transcript done), each with transcript lines (repeats collapsed), visual summary + beats, session neighbours (±2 h), current tags, song links and lyric-overlap song candidates; plus the taxonomy, song catalog and recent human corrections. `?backlog=1` includes older clips; `?limit=`; `?clip_ids=a,b`. `waiting_for_transcript` = clips still processing. |
-| `POST /api/librarian/runs` | record a pass: `{clip_ids, digest, model, tokens_in, tokens_out, cost_usd, tags:[{clip_id, tag (path), kind?, definition?, start_s?, end_s?, note?, confidence?, evidence?, propose?}], songs:[{clip_id, song_id, method, confidence?, evidence?, propose?}], dry_run?}`. Missing path segments are created. Marks `clip_ids` covered. Skips whole-clip tags a clip already has (so rejections stick). |
+| `POST /api/librarian/runs` | record a pass: `{clip_ids, digest, model, tokens_in, tokens_out, cost_usd, tags:[{clip_id, tag (path), kind?, definition?, start_s?, end_s?, note?, confidence?, evidence?, propose?}], songs:[{clip_id, song_id, method, confidence?, evidence?, propose?}], descriptions:[{clip_id, description, reason?}], dry_run?}`. Missing path segments are created. Marks `clip_ids` covered. Skips whole-clip tags a clip already has (so rejections stick). `descriptions` rewrite `clips.visual_description` (source `librarian`), never over a person's; before/after is kept on the run (`librarian_runs.descriptions`). |
 | `GET /api/librarian/runs[?status=open]`, `GET /api/librarian/runs/{id}` | runs; one run's tags/songs grouped by clip |
 | `POST /api/librarian/runs/{id}/review` | a person's response: `{acknowledge?, approve_all?, approve:[], reject:[], approve_songs:[], reject_songs:[], add:[{clip_id, tag, kind?, start_s?, end_s?, note?}]}` |
 | `GET /api/tags` | the taxonomy tree: `{library_id, tags: [{id, parent_id, name, kind, definition, aliases, status, merged_into, path, approved_count, proposed_count, children}]}` |
@@ -80,7 +80,13 @@ session, and are scoped to the caller's libraries by RLS.
      `Flags / Duplicate`, `Flags / Test clip`.
    - Reuse the existing taxonomy; respect `recent_corrections`. Only invent a
      branch when nothing fits, and give it a `definition`.
-3. `POST /api/librarian/runs` with everything, the digest text and token usage.
+   - **Description:** read `visual_summary` against everything above. If it
+     misnames or fails to name someone ("a man and a cat" for Jacob and
+     George), misses the song, gets the activity wrong, or repeats transcript
+     hallucinations, send a corrected 1–2 sentence `descriptions` entry
+     (who, doing what, where, which song) with a short `reason`. Leave good
+     ones alone, and never touch one whose `visual_summary_source` is `human`.
+3. `POST /api/librarian/runs` with everything (tags, songs, descriptions), the digest text and token usage.
 4. Post the digest: one short line per clip (what it is + its tags), new tags
    and songs called out, and buttons to look fine / fix something. No reply
    needed for tags to stay.
@@ -89,3 +95,20 @@ session, and are scoped to the caller's libraries by RLS.
 `libraries.librarian_since` makes everything uploaded before the librarian
 started "backlog": the daily run ignores it; the one-time backfill pulls it with
 `?backlog=1`, a session at a time.
+
+## Clip descriptions (`clips.visual_description`)
+
+The first description comes from the Gemini visual analysis (`v2`), whose
+prompt now carries the library's context (`_load_library_context` in
+`modal/app.py`, rendered by `visual.format_library_context`): the project
+name, the person/pet/place/brand tags with their definitions, the tags and
+songs already confirmed on the clip, the song catalog with lyric excerpts, and
+the topic vocabulary. A clip flagged `Flags / No real speech` gets no
+transcript in the prompt, so ASR inventions can't leak into it. Adding a
+`definition` to a person or pet tag (e.g. what a cat looks like) helps Gemini
+tell them apart.
+
+`clips.visual_description_source` records the writer: `gemini`, `librarian`
+(a run's `descriptions`) or `human` (`PATCH /api/clips/{id}
+{visual_description}`). A Gemini re-analysis only replaces its own or an empty
+description; the librarian never replaces a human one.
