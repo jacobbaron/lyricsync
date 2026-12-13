@@ -297,8 +297,9 @@ export function LibraryBrowser() {
           checked={proposed}
           onChange={() => setParams((p) => (proposed ? p.delete("proposed") : p.set("proposed", "1")))}
         />
-        Include proposed tags (not yet approved)
+        Include tags the librarian is unsure about
       </label>
+      <p className="-mt-3 text-[11px] text-zinc-400">✦ added by the librarian, not reviewed yet · dashed = unsure</p>
       {SECTIONS.map((sec) => {
         let rows: React.ReactNode[] = [];
         if (sec.key === "songs") {
@@ -414,10 +415,11 @@ export function LibraryBrowser() {
               <button
                 key={t.tag_id}
                 type="button"
-                title={[tag.definition, t.note].filter(Boolean).join(" · ") || undefined}
+                title={[t.unreviewed ? "Added by the librarian, not reviewed yet" : null, tag.definition, t.note].filter(Boolean).join(" · ") || undefined}
                 onClick={() => toggleParam("tag", t.tag_id)}
                 className={`rounded-full px-2 py-0.5 text-[11px] ${KIND_CHIP[tag.kind] ?? KIND_CHIP.default} ${t.status === "proposed" ? "border border-dashed border-current opacity-80" : ""}`}
               >
+                {t.unreviewed && <span aria-label="from the librarian">✦ </span>}
                 {tag.name}
                 {t.moments > 0 && <span className="opacity-60"> · {t.moments} moment{t.moments > 1 ? "s" : ""}</span>}
               </button>
@@ -459,7 +461,7 @@ export function LibraryBrowser() {
         )}
         {data && data.tags_available && !proposed && (data.facets.tags.some((f) => f.proposed > 0) || (index?.tags.length ?? 0) > 0) && !data.facets.tags.some((f) => f.approved > 0) && (
           <p className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
-            No tags are approved yet.{" "}
+            No tags are live yet.{" "}
             <button type="button" className="underline" onClick={() => setParams((p) => p.set("proposed", "1"))}>
               Show the librarian&apos;s proposed tags
             </button>
@@ -538,10 +540,11 @@ export function LibraryBrowser() {
 
 /** One chip per tag; time-ranged uses (moments) are counted on the chip. */
 function dedupeTags(c: Row) {
-  const m = new Map<string, { tag_id: string; status: "approved" | "proposed"; note: string | null; moments: number }>();
+  const m = new Map<string, { tag_id: string; status: "approved" | "proposed"; note: string | null; moments: number; unreviewed: boolean }>();
   for (const t of c.tags) {
-    const cur = m.get(t.tag_id) ?? { tag_id: t.tag_id, status: t.status, note: t.note, moments: 0 };
+    const cur = m.get(t.tag_id) ?? { tag_id: t.tag_id, status: t.status, note: t.note, moments: 0, unreviewed: true };
     if (t.status === "approved") cur.status = "approved";
+    if (!t.unreviewed) cur.unreviewed = false;
     if (t.start_s != null) cur.moments++;
     m.set(t.tag_id, cur);
   }
@@ -633,8 +636,9 @@ function ClipModal({
                     onClick={() => onTag(t.tag_id)}
                     className={`rounded-full px-2 py-0.5 text-xs ${KIND_CHIP[tag.kind] ?? KIND_CHIP.default} ${t.status === "proposed" ? "border border-dashed border-current" : ""}`}
                   >
+                    {t.unreviewed && "✦ "}
                     {tag.name}
-                    {t.status === "proposed" ? " (proposed)" : ""}
+                    {t.status === "proposed" ? " (needs your call)" : t.unreviewed ? " (from the librarian)" : ""}
                   </button>
                 );
               })}

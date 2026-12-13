@@ -6,8 +6,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // library is ~100s of clips, so loading it whole and filtering in JS is both
 // simpler and faster than a query per facet. Revisit past ~5k clips.
 //
-// Status rules (agreed with the tagging digest thread): approved clip_tags are
-// shown by default; proposed ones only with includeProposed; rejected never.
+// Status rules (docs/librarian.md): the librarian's tags go live as
+// status='approved' (source='agent', reviewed_at null = "not yet seen") and
+// are shown by default; 'proposed' means the librarian asked a person to
+// settle it, shown only with includeProposed; 'rejected' never. Tags with
+// status merged/archived are hidden.
 // Songs follow the same rule (clip_songs confirmed vs proposed).
 
 export type TagKind =
@@ -29,6 +32,8 @@ export interface ClipTagRef {
   start_s: number | null;
   end_s: number | null;
   note: string | null;
+  /** Agent-written and live but no person has looked at it yet. */
+  unreviewed: boolean;
 }
 
 export interface ClipSongRef {
@@ -87,7 +92,7 @@ export async function loadLibraryIndex(supabase: SupabaseClient): Promise<Librar
       .limit(10000),
     supabase
       .from("clip_tags")
-      .select("clip_id, tag_id, status, start_s, end_s, note")
+      .select("clip_id, tag_id, status, start_s, end_s, note, source, reviewed_at")
       .neq("status", "rejected")
       .limit(100000),
   ]);
@@ -136,7 +141,9 @@ export async function loadLibraryIndex(supabase: SupabaseClient): Promise<Librar
   const tagIds = new Set(tags.map((t) => t.id));
   const clipTags = new Map<string, ClipTagRef[]>();
   if (tagsAvailable) {
-    for (const r of (clipTagsRes.data ?? []) as (ClipTagRef & { clip_id: string })[]) {
+    for (const r of (clipTagsRes.data ?? []) as (Omit<ClipTagRef, "unreviewed"> & {
+      clip_id: string; source: string | null; reviewed_at: string | null;
+    })[]) {
       if (!tagIds.has(r.tag_id)) continue; // merged/archived tag
       const list = clipTags.get(r.clip_id) ?? [];
       list.push({
@@ -145,6 +152,7 @@ export async function loadLibraryIndex(supabase: SupabaseClient): Promise<Librar
         start_s: r.start_s,
         end_s: r.end_s,
         note: r.note,
+        unreviewed: r.source === "agent" && !r.reviewed_at,
       });
       clipTags.set(r.clip_id, list);
     }
