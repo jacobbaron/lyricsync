@@ -179,3 +179,30 @@ export async function getObjectText(key: string): Promise<string> {
   if (!res.Body) throw new Error(`Empty body for R2 key: ${key}`);
   return res.Body.transformToString("utf-8");
 }
+
+/** Open an object in R2 as a web stream, with its size and type.
+ *
+ * For same-origin proxies: the bucket sends no CORS headers, so a browser can
+ * play a presigned URL in <video src> but cannot fetch() it into a Blob (which
+ * the Web Share API needs). Returns null when the key doesn't exist. */
+export async function getObjectStream(
+  key: string,
+): Promise<{ body: ReadableStream; size: number | null; contentType: string | null } | null> {
+  const bucket = process.env.R2_BUCKET_NAME;
+  if (!bucket) {
+    throw new Error("R2 client misconfigured: R2_BUCKET_NAME not set.");
+  }
+  try {
+    const res = await getClient().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (!res.Body) return null;
+    return {
+      body: res.Body.transformToWebStream(),
+      size: res.ContentLength ?? null,
+      contentType: res.ContentType ?? null,
+    };
+  } catch (err) {
+    const name = (err as { name?: string })?.name;
+    if (name === "NoSuchKey" || name === "NotFound") return null;
+    throw err;
+  }
+}
