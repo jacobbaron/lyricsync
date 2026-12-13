@@ -14,6 +14,17 @@ import { videoMimeType } from "@/lib/library/share";
 // that the gesture is still live, we try sharing straight away and only fall
 // back to the second tap if the browser refuses.
 
+// Above this, holding the files in memory risks Safari reloading the tab on an
+// iPhone. Long takes (a 15-min 4K clip is ~1.8 GB) go out as downloads instead.
+export const MAX_SHARE_BYTES = 1.2 * 1024 * 1024 * 1024;
+
+export class TooBigError extends Error {
+  constructor(public bytes: number) {
+    super("too big");
+    this.name = "TooBigError";
+  }
+}
+
 export interface ClipRef {
   id: string;
   filename: string | null;
@@ -25,6 +36,7 @@ export type ShareState =
   | { phase: "ready"; bytes: number }
   | { phase: "sharing" }
   | { phase: "shared" }
+  | { phase: "too_big"; bytes: number }
   | { phase: "error"; message: string };
 
 /** True when this browser can hand video files to the OS share sheet. */
@@ -42,6 +54,7 @@ export function canShareFiles(): boolean {
 async function fetchClipFile(
   clip: ClipRef,
   signal: AbortSignal,
+  budget: number,
   onProgress: (loaded: number, total: number | null) => void,
 ): Promise<File> {
   const res = await fetch(`/api/clips/${clip.id}/download?stream=1`, { signal });
@@ -53,6 +66,10 @@ async function fetchClipFile(
     throw new Error(`${clip.filename ?? "clip"}: ${msg}`);
   }
   const total = Number(res.headers.get("Content-Length")) || null;
+  if (total != null && total > budget) {
+    void res.body.cancel();
+    throw new TooBigError(total);
+  }
   // Name from Content-Disposition (has the right extension), else the filename.
   const cd = res.headers.get("Content-Disposition") ?? "";
   const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
@@ -123,7 +140,7 @@ export function useClipShare(clips: ClipRef[]) {
         const c = clips[i];
         let f = files.current.get(c.id);
         if (!f) {
-          f = await fetchClipFile(c, ac.signal, (loaded, total) =>
+          f = await fetchClipFile(c, ac.signal, MAX_SHARE_BYTES - doneBytes, (loaded, total) =>
             setState({ phase: "preparing", index: i, count: clips.length, loaded, total, doneBytes }),
           );
           files.current.set(c.id, f);
@@ -132,6 +149,10 @@ export function useClipShare(clips: ClipRef[]) {
       }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
+      if (e instanceof TooBigError) {
+        setState({ phase: "too_big", bytes: doneBytes + e.bytes });
+        return;
+      }
       setState({ phase: "error", message: (e as Error).message || String(e) });
       return;
     }

@@ -93,6 +93,15 @@ export function ShareClips({ clips, compact = false }: { clips: ClipRef[]; compa
       {state.phase === "ready" && (
         <p className="text-[11px] text-zinc-500">Ready. Tap again to open the share sheet.</p>
       )}
+      {state.phase === "too_big" && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">
+          That’s {fmtBytes(state.bytes)}+, too big to share from the browser.{" "}
+          <button type="button" onClick={download} className="underline font-medium">
+            Download instead
+          </button>{" "}
+          (saves to Files), or pick fewer or shorter clips.
+        </p>
+      )}
       {state.phase === "error" && <p className="text-xs text-red-600">{state.message}</p>}
       {!compact && state.phase === "idle" && (
         <p className="text-[11px] text-zinc-500">Pick “Save Video” to put them in Photos, or Edits if it’s listed.</p>
