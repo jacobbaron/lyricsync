@@ -1,5 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { classifyEntry, listChanges, refreshAccessToken } from "./client";
+import {
+  classifyEntry,
+  isInsideFolder,
+  listChanges,
+  normalizeFolder,
+  refreshAccessToken,
+  rpc,
+  skipReason,
+} from "./client";
 
 // Pulls new files for one connected Dropbox and hands each new video to the
 // Modal `ingest_copy` worker, which streams it to R2, creates the clip, and
@@ -30,6 +38,7 @@ interface SourceRow {
   retention: "relay" | "keep";
   project_id: string | null;
   enabled: boolean;
+  folder_path: string;
 }
 
 export interface SyncResult {
@@ -37,6 +46,7 @@ export interface SyncResult {
   new_videos: number;
   skipped: number;
   dispatched: number;
+  duplicates_removed?: number;
   error?: string;
 }
 
@@ -63,7 +73,7 @@ export async function syncSource(sb: SupabaseClient, sourceId: string): Promise<
   const result: SyncResult = { source_id: sourceId, new_videos: 0, skipped: 0, dispatched: 0 };
   const { data: source } = await sb
     .from("ingest_sources")
-    .select("id, owner, refresh_token, cursor, retention, project_id, enabled")
+    .select("id, owner, refresh_token, cursor, retention, project_id, enabled, folder_path")
     .eq("id", sourceId)
     .maybeSingle<SourceRow>();
   if (!source || !source.enabled) return result;
@@ -73,8 +83,10 @@ export async function syncSource(sb: SupabaseClient, sourceId: string): Promise<
 
     // 1. Record every new file. Cursor is saved only after the rows exist, so
     //    a crash mid-way re-lists rather than losing files.
-    const { entries, cursor } = await listChanges(accessToken, source.cursor);
+    const folder = normalizeFolder(source.folder_path);
+    const { entries, cursor } = await listChanges(accessToken, source.cursor, folder);
     const rows = entries
+      .filter((e) => isInsideFolder(e.path_lower, folder))
       .map((e) => ({ e, kind: classifyEntry(e) }))
       .filter((x) => x.kind !== null)
       .map(({ e, kind }) => ({
@@ -85,7 +97,7 @@ export async function syncSource(sb: SupabaseClient, sourceId: string): Promise<
         size: e.size ?? null,
         content_hash: e.content_hash!,
         status: kind === "video" ? "pending" : "skipped",
-        error: kind === "video" ? null : "not a video file",
+        error: kind === "video" ? null : skipReason(e),
       }));
     if (rows.length) {
       const { data: inserted, error } = await sb
@@ -99,6 +111,13 @@ export async function syncSource(sb: SupabaseClient, sourceId: string): Promise<
       }
     }
     await sb.from("ingest_sources").update({ cursor }).eq("id", source.id);
+
+    // Relay: byte-identical re-uploads of a clip we already copied (Dropbox
+    // names them "x (1).mov", "x (2).mov") are freed too. Only inside the
+    // watched folder, and only when the copy we hold is done.
+    if (source.retention === "relay") {
+      result.duplicates_removed = await removeDuplicates(sb, source, accessToken, rows, folder);
+    }
 
     // 2. Dispatch pending (and stale in-flight) items to Modal.
     result.dispatched = await dispatchPending(sb, source, accessToken);
@@ -115,6 +134,48 @@ export async function syncSource(sb: SupabaseClient, sourceId: string): Promise<
       .eq("id", source.id);
   }
   return result;
+}
+
+// Byte-identical copies (Dropbox names re-uploads "x (1).mov", "x (2).mov")
+// never become extra clips: the unique (source, content_hash) drops them. In
+// relay mode they're also freed from Dropbox — now if the copy we hold is
+// done, otherwise remembered on the item and deleted by the worker after its
+// verified copy. Only ever inside the watched folder.
+async function removeDuplicates(
+  sb: SupabaseClient,
+  source: SourceRow,
+  accessToken: string,
+  rows: { external_id: string; path: string; content_hash: string; status: string }[],
+  folder: string,
+): Promise<number> {
+  const videos = rows.filter((r) => r.status === "pending" && isInsideFolder(r.path.toLowerCase(), folder));
+  if (!videos.length) return 0;
+  const { data: held } = await sb
+    .from("ingest_items")
+    .select("id, external_id, content_hash, status, duplicate_external_ids")
+    .eq("source_id", source.id)
+    .in("content_hash", [...new Set(videos.map((v) => v.content_hash))]);
+  const byHash = new Map((held ?? []).map((h) => [h.content_hash as string, h]));
+  let removed = 0;
+  for (const v of videos) {
+    const keeper = byHash.get(v.content_hash);
+    if (!keeper || keeper.external_id === v.external_id) continue;
+    if (keeper.status === "done") {
+      try {
+        await rpc(accessToken, "files/delete_v2", { path: v.external_id });
+        removed++;
+      } catch (err) {
+        console.warn("[dropbox] duplicate delete failed:", err);
+      }
+    } else if (keeper.status === "pending" || keeper.status === "copying") {
+      const dups = new Set<string>((keeper.duplicate_external_ids as string[]) ?? []);
+      if (dups.has(v.external_id)) continue;
+      dups.add(v.external_id);
+      keeper.duplicate_external_ids = [...dups];
+      await sb.from("ingest_items").update({ duplicate_external_ids: [...dups] }).eq("id", keeper.id);
+    }
+  }
+  return removed;
 }
 
 async function dispatchPending(
@@ -159,6 +220,7 @@ async function dispatchPending(
           project_id: projectId,
           access_token: accessToken,
           retention: source.retention,
+          folder: normalizeFolder(source.folder_path),
         }),
       });
       if (!res.ok) throw new Error(`Modal ingest returned ${res.status}: ${(await res.text()).slice(0, 200)}`);

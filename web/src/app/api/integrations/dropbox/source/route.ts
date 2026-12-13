@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { createServiceClient } from "@/lib/supabase/service";
+import { normalizeFolder } from "@/lib/dropbox/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
   const sb = createServiceClient();
   const { data: source } = await sb
     .from("ingest_sources")
-    .select("id, account_email, account_name, retention, project_id, enabled, last_sync_at, last_error, created_at")
+    .select("id, account_email, account_name, retention, project_id, enabled, folder_path, last_sync_at, last_error, created_at")
     .eq("owner", auth.ownerEmail)
     .eq("provider", "dropbox")
     .maybeSingle();
@@ -31,6 +32,7 @@ const Patch = z.object({
   retention: z.enum(["relay", "keep"]).optional(),
   project_id: z.string().uuid().nullable().optional(),
   enabled: z.boolean().optional(),
+  folder_path: z.string().trim().max(500).optional(),
 });
 
 // PATCH — change retention / target project / pause.
@@ -47,13 +49,19 @@ export async function PATCH(request: Request) {
       .from("projects").select("id").eq("id", parsed.data.project_id).maybeSingle();
     if (!p) return NextResponse.json({ error: "Project not found" }, { status: 404 });
   }
+  const update: Record<string, unknown> = { ...parsed.data };
+  if (parsed.data.folder_path !== undefined) {
+    // A different folder needs a fresh listing from scratch.
+    update.folder_path = normalizeFolder(parsed.data.folder_path);
+    update.cursor = null;
+  }
   const sb = createServiceClient();
   const { data, error } = await sb
     .from("ingest_sources")
-    .update(parsed.data)
+    .update(update)
     .eq("owner", auth.ownerEmail)
     .eq("provider", "dropbox")
-    .select("id, retention, project_id, enabled")
+    .select("id, retention, project_id, enabled, folder_path")
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!data) return NextResponse.json({ error: "Not connected" }, { status: 404 });

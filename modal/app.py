@@ -4524,14 +4524,27 @@ async def ingest_copy(request: Request) -> JSONResponse:
     project_id = body.get("project_id")
     token = body.get("access_token")
     retention = body.get("retention", "keep")
+    folder = body.get("folder", "") or ""
     if not item_id or not project_id or not token:
         raise HTTPException(status_code=400, detail="item_id, project_id, access_token required")
-    await _ingest_worker.spawn.aio(item_id, project_id, token, retention)
+    await _ingest_worker.spawn.aio(item_id, project_id, token, retention, folder)
     return JSONResponse({"status": "accepted"})
 
 
+def _ingest_inside_folder(path: str | None, folder: str) -> bool:
+    """Relay deletes only touch files inside the watched folder."""
+    if not path:
+        return False
+    f = (folder or "").strip().rstrip("/").lower()
+    if not f:
+        return True  # app-folder token: it can't see anything else anyway
+    return path.lower().startswith(f + "/")
+
+
 @app.function(image=image, secrets=secrets, timeout=3600)
-def _ingest_worker(item_id: str, project_id: str, access_token: str, retention: str) -> None:
+def _ingest_worker(
+    item_id: str, project_id: str, access_token: str, retention: str, folder: str = ""
+) -> None:
     import httpx
 
     sb = _supabase()
@@ -4539,7 +4552,7 @@ def _ingest_worker(item_id: str, project_id: str, access_token: str, retention: 
     bucket = os.environ["R2_BUCKET_NAME"]
 
     row = sb.table("ingest_items").select(
-        "id, external_id, name, size, status, clip_id"
+        "id, external_id, path, name, size, status, clip_id"
     ).eq("id", item_id).maybe_single().execute()
     if not row or not row.data:
         print(f"[ingest] item {item_id} not found")
@@ -4612,7 +4625,9 @@ def _ingest_worker(item_id: str, project_id: str, access_token: str, retention: 
         return
 
     # 4. Relay mode: the bucket now holds a verified copy, so free the space.
-    if retention == "relay":
+    if retention == "relay" and not _ingest_inside_folder(item.get("path"), folder):
+        print(f"[ingest] not deleting {item.get('path')!r}: outside watched folder {folder!r}")
+    elif retention == "relay":
         try:
             r = httpx.post(
                 "https://api.dropboxapi.com/2/files/delete_v2",
@@ -4626,6 +4641,23 @@ def _ingest_worker(item_id: str, project_id: str, access_token: str, retention: 
                 print(f"[ingest] relay delete failed ({r.status_code}): {r.text[:200]}")
         except Exception as exc:  # noqa: BLE001
             print(f"[ingest] relay delete error: {exc}")
+        # Byte-identical copies sync.ts found while this item was in flight
+        # (Dropbox "x (1).mov" re-uploads). Same content as the verified copy,
+        # and only recorded when inside the watched folder.
+        dup_row = sb.table("ingest_items").select("duplicate_external_ids").eq(
+            "id", item_id
+        ).maybe_single().execute()
+        for dup in ((dup_row.data or {}).get("duplicate_external_ids") or []) if dup_row else []:
+            try:
+                r = httpx.post(
+                    "https://api.dropboxapi.com/2/files/delete_v2",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    json={"path": dup},
+                    timeout=60.0,
+                )
+                print(f"[ingest] duplicate {dup} delete → {r.status_code}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ingest] duplicate delete error: {exc}")
 
 
 @app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(minutes=15))

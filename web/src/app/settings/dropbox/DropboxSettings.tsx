@@ -10,6 +10,7 @@ interface Source {
   retention: "relay" | "keep";
   project_id: string | null;
   enabled: boolean;
+  folder_path: string;
   last_sync_at: string | null;
   last_error: string | null;
 }
@@ -52,6 +53,7 @@ export function DropboxSettings({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [folderDraft, setFolderDraft] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/integrations/dropbox/source", { cache: "no-store" });
@@ -130,6 +132,35 @@ export function DropboxSettings({
         </div>
       </div>
 
+      <form
+        className="flex flex-col gap-1 text-sm"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (folderDraft === null) return;
+          await patch({ folder_path: folderDraft });
+          setFolderDraft(null);
+        }}
+      >
+        <span className="font-medium">Watched Dropbox folder</span>
+        <div className="flex gap-2">
+          <input
+            className="flex-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1.5"
+            value={folderDraft ?? (source.folder_path || "/")}
+            onChange={(e) => setFolderDraft(e.target.value)}
+            disabled={busy}
+          />
+          {folderDraft !== null && (
+            <button type="submit" disabled={busy} className="rounded-md border border-zinc-300 dark:border-zinc-700 px-3 py-1.5">
+              Save
+            </button>
+          )}
+        </div>
+        <span className="text-xs text-zinc-500">
+          Only videos in this folder (and its subfolders) are copied, and Relay only ever deletes
+          from here.
+        </span>
+      </form>
+
       <fieldset className="flex flex-col gap-2 text-sm" disabled={busy}>
         <legend className="font-medium mb-1">After copying a clip</legend>
         <label className="flex gap-2 items-start">
@@ -198,7 +229,7 @@ export function DropboxSettings({
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-medium">Recent files</h2>
         {items.length === 0 && (
-          <p className="text-sm text-zinc-500">Nothing yet. Save a video to Apps/LyricSync.</p>
+          <p className="text-sm text-zinc-500">Nothing yet. Save a video to the watched folder.</p>
         )}
         <ul className="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
           {items.map((it) => (

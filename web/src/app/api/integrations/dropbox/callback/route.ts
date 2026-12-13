@@ -7,6 +7,7 @@ import {
   dropboxConfig,
   exchangeCode,
   getCurrentAccount,
+  normalizeFolder,
   redirectUri,
 } from "@/lib/dropbox/client";
 import { syncSource } from "@/lib/dropbox/sync";
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
     const sb = createServiceClient();
     const { data: existing } = await sb
       .from("ingest_sources")
-      .select("id, owner")
+      .select("id, owner, folder_path")
       .eq("provider", "dropbox")
       .eq("account_id", account.account_id)
       .maybeSingle();
@@ -61,6 +62,12 @@ export async function GET(request: Request) {
       refresh_token: tok.refresh_token,
       enabled: true,
       last_error: null,
+      // Re-connecting (possibly with a different Dropbox app) starts a fresh
+      // listing; the folder defaults to DROPBOX_WATCH_FOLDER (e.g. /Lyricsync).
+      cursor: null,
+      folder_path:
+        (existing?.folder_path as string | undefined) ||
+        normalizeFolder(process.env.DROPBOX_WATCH_FOLDER ?? "/Lyricsync"),
     };
     const { data: row, error } = existing
       ? await sb.from("ingest_sources").update(fields).eq("id", existing.id).select("id").single()
