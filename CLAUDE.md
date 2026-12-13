@@ -475,6 +475,15 @@ screen instead of the face, it's a blurry pan, it's sideways/letterboxed).
   Check `mcp__github__actions_list resource_id=deploy-modal.yml` for the
   deployed commit before assuming a branch's `modal/` is what's live.
 
+## Tags + the librarian (daily digest)
+
+Clips carry hierarchical tags (`tags`, `clip_tags`; moments = tags with a time
+range). The **librarian is a Claude agent** (a daily scheduled task), not code:
+it reads `GET /api/librarian/queue`, writes `POST /api/librarian/runs`, and
+posts a digest in the project chat. Its tags go live by default; people
+correct via `POST /api/librarian/runs/{id}/review` or `/api/clip-tags/{id}`.
+Lifecycle, routes and the run checklist: `docs/librarian.md`.
+
 ## Dropbox ingest (auto-import from a connected Dropbox)
 
 Each person connects their own Dropbox on **Settings → Dropbox**
