@@ -111,7 +111,7 @@ DB migrate). Don't call a merge done until you've checked them all:
 | `MODAL_MUSIC_ALIGN_URL` | Vercel env | Modal `align_music` endpoint (clip ↔ song sync, see "Music bed / multi-angle") |
 | `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` | GitHub secrets | Modal deploy in GHA |
 | `GEMINI_API_KEY` | Modal secret `lyricsync-secrets` | Gemini visual analysis |
-| `DEEPGRAM_API_KEY` | Modal secret `lyricsync-secrets` | Clip/song transcription (Deepgram Nova-3, `modal/stt.py`). Optional: without it, or if Deepgram fails, Whisper large-v3 runs on a Modal T4 instead. `transcript.json` records `engine` (+ `fallback_reason`). |
+| `DEEPGRAM_API_KEY` | Modal secret `lyricsync-secrets` | Clip/song transcription (Deepgram Nova-3, `modal/stt.py`). Optional: without it, or if Deepgram fails, Whisper large-v3 runs on a Modal T4 instead. `transcript.json` records `engine` (+ `fallback_reason`). Every request sends `mip_opt_out=true` so audio is never used for Deepgram model training (privacy requirement; guarded by `tests/test_stt.py`). |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Modal secret `lyricsync-secrets` | DB access from Modal workers |
 | `CLOUDFLARE_R2_*` / `R2_BUCKET_NAME` / `R2_ENDPOINT` | Modal secret `lyricsync-secrets` | R2 storage from Modal |
 

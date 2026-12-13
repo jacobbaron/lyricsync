@@ -30,8 +30,14 @@ import urllib.request
 from pathlib import Path
 
 DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
+# mip_opt_out=true keeps every request out of Deepgram's Model Improvement
+# Program, so our audio is never used to train their models and is kept only
+# as long as needed to process the request. Required for privacy: do not
+# remove (tests/test_stt.py guards it). No price change on pay-as-you-go
+# (Deepgram changelog, 2026-03-05).
 DEEPGRAM_PARAMS = (
     "model=nova-3&smart_format=true&utterances=true&punctuate=true&language=en"
+    "&mip_opt_out=true"
 )
 DEEPGRAM_ENGINE = "deepgram-nova-3"
 WHISPER_ENGINE = "whisper-large-v3"

@@ -87,3 +87,46 @@ def test_from_faster_whisper_drops_phantom_segments_and_words():
     assert out["text"] == "Hello there"
     assert [w["word"] for w in out["words"]] == ["Hello", "there"]
     assert out["duration"] == 12.0
+
+
+# ---------------------------------------------------------------------------
+# Privacy: every Deepgram request opts out of model training
+# ---------------------------------------------------------------------------
+
+def test_deepgram_request_opts_out_of_model_training(monkeypatch):
+    import io
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["url"] = req.full_url
+        return io.BytesIO(json.dumps(_dg([], [], "")).encode())
+
+    monkeypatch.setattr(stt.urllib.request, "urlopen", fake_urlopen)
+    stt.deepgram_request(b"audio", "key")
+
+    query = parse_qs(urlsplit(seen["url"]).query)
+    assert query.get("mip_opt_out") == ["true"]
+
+
+def test_deepgram_is_only_called_from_stt():
+    """Any new Deepgram call site must go through stt.deepgram_request so it
+    inherits mip_opt_out=true. Fails if api.deepgram.com shows up elsewhere."""
+    root = Path(__file__).resolve().parent.parent
+    allowed = {root / "modal" / "stt.py"}
+    skip_dirs = {"node_modules", ".git", ".next", "tests", "docs"}
+    offenders = []
+    for path in root.rglob("*"):
+        if path.suffix not in {".py", ".ts", ".tsx", ".js", ".mjs"}:
+            continue
+        if skip_dirs & set(path.relative_to(root).parts) or path in allowed:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if "api.deepgram.com" in text:
+            offenders.append(str(path.relative_to(root)))
+    assert offenders == []
