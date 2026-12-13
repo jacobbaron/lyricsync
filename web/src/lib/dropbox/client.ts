@@ -135,6 +135,7 @@ interface ListFolderResult {
 export async function listChanges(
   accessToken: string,
   cursor: string | null,
+  folder = "",
 ): Promise<{ entries: DropboxEntry[]; cursor: string }> {
   const entries: DropboxEntry[] = [];
   let page: ListFolderResult;
@@ -142,7 +143,7 @@ export async function listChanges(
     page = cursor
       ? await rpc<ListFolderResult>(accessToken, "files/list_folder/continue", { cursor })
       : await rpc<ListFolderResult>(accessToken, "files/list_folder", {
-          path: "",
+          path: folder,
           recursive: true,
           include_deleted: false,
         });
@@ -150,7 +151,7 @@ export async function listChanges(
     // An expired/reset cursor (409 reset) → start over; dedupe on content_hash
     // makes a full re-list safe.
     if (cursor && err instanceof Error && /\(409\)/.test(err.message) && /reset/.test(err.message)) {
-      return listChanges(accessToken, null);
+      return listChanges(accessToken, null, folder);
     }
     throw err;
   }
@@ -172,6 +173,18 @@ export function extensionOf(name: string): string {
 
 export type EntryDecision = "video" | "skip";
 
+// Blackmagic Camera's "Record Proxy" writes a low-res copy of every clip into a
+// "Proxy" folder next to the original. LyricSync keeps only the original.
+export function isProxyPath(pathLower: string | undefined): boolean {
+  return !!pathLower && /(^|\/)proxy\//i.test(pathLower);
+}
+
+export function skipReason(e: DropboxEntry): string {
+  if (isProxyPath(e.path_lower)) return "camera proxy (low-res copy)";
+  if (!e.size || e.size <= 0) return "empty file";
+  return "not a video file";
+}
+
 // Which files become clips. Only video files; everything else (photos, docs,
 // partial uploads with no hash) is recorded as skipped so the log explains it.
 export function classifyEntry(e: DropboxEntry): EntryDecision | null {
@@ -179,6 +192,7 @@ export function classifyEntry(e: DropboxEntry): EntryDecision | null {
   if (!e.id || !e.content_hash) return null;
   if (!e.size || e.size <= 0) return "skip";
   if (e.name.startsWith(".")) return "skip";
+  if (isProxyPath(e.path_lower)) return "skip";
   return VIDEO_EXTENSIONS.has(extensionOf(e.name)) ? "video" : "skip";
 }
 
@@ -210,4 +224,21 @@ export function checkState(state: string, cookieNonce: string | undefined, email
   const a = Buffer.from(expected);
   const b = Buffer.from(state);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// "/LyricSync/" → "/lyricsync"; "" / "/" → "" (root). Dropbox paths are
+// case-insensitive, and list_folder wants "" for the root.
+export function normalizeFolder(folder: string | null | undefined): string {
+  const f = (folder ?? "").trim().replace(/\/+$/, "");
+  if (!f) return "";
+  return (f.startsWith("/") ? f : `/${f}`).toLowerCase();
+}
+
+// True when `path` is inside `folder` (both compared case-insensitively).
+export function isInsideFolder(path: string | undefined, folder: string): boolean {
+  if (!path) return false;
+  const f = normalizeFolder(folder);
+  if (!f) return true;
+  const p = path.toLowerCase();
+  return p.startsWith(`${f}/`);
 }
