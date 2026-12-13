@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAllowedUser } from "@/lib/auth/access";
 
 export async function updateSession(request: NextRequest) {
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -49,7 +50,7 @@ export async function updateSession(request: NextRequest) {
 
     // Auth routes are always reachable so a blocked user can re-authenticate.
     if (isAuthRoute) {
-      if (user && user.email === process.env.ALLOWED_EMAIL && path === "/login") {
+      if (user && path === "/login" && (await isAllowedUser(supabase, user.email))) {
         const url = request.nextUrl.clone();
         url.pathname = "/";
         return NextResponse.redirect(url);
@@ -63,8 +64,8 @@ export async function updateSession(request: NextRequest) {
       return NextResponse.redirect(url);
     }
 
-    // Single-user allowlist: any other authenticated email is forbidden.
-    if (user.email !== process.env.ALLOWED_EMAIL) {
+    // Operator emails and library members only (see lib/auth/access.ts).
+    if (!(await isAllowedUser(supabase, user.email))) {
       return new NextResponse("Forbidden", { status: 403 });
     }
 

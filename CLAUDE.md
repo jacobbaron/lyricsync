@@ -257,6 +257,11 @@ is library-wide. Look lyrics up there instead of asking for them:
 `GET /api/catalog/songs`, `GET /api/catalog/songs/{id}`. See
 `docs/song_catalog.md`.
 
+**Who can sign in:** the `ALLOWED_EMAIL` operator(s) (comma-separated) plus
+any library member (`web/src/lib/auth/access.ts`). To give someone access, add
+them with `POST /api/library/members {library_id, email, role}`; they then
+sign in at /login with that email.
+
 ## Lyrics (sung audio — align known text, don't transcribe it)
 
 For music, ASR is the wrong tool: it mishears lyrics, drops lines under loud
