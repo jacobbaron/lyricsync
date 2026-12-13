@@ -1,5 +1,7 @@
 import { after, NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getObjectText, putObjectJson } from "@/lib/r2/client";
 import { windowTranscript } from "@/lib/search/transcriptWindows";
 
@@ -74,11 +76,21 @@ export async function POST(
   const { id: projectId } = await context.params;
 
   // API key (Bearer lsk_...) or browser session — agents drive this too.
-  const auth = await resolveAuth(request);
-  if (!auth) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Modal's transcribe worker also calls this (x-webhook-secret) once a
+  // project's clips are all transcribed, so clips that arrive with no browser
+  // open (Dropbox ingest) still get merged, indexed and analysed.
+  const secret = request.headers.get("x-webhook-secret");
+  const expected = process.env.MODAL_WEBHOOK_SECRET;
+  let supabase: SupabaseClient;
+  if (secret && expected && secret === expected) {
+    supabase = createServiceClient();
+  } else {
+    const auth = await resolveAuth(request);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    supabase = auth.supabase;
   }
-  const { supabase } = auth;
 
   // Verify project ownership (RLS enforces this too)
   const { data: project } = await supabase

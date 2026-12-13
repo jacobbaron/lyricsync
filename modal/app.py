@@ -518,6 +518,38 @@ def _transcribe_worker(clip_id: str) -> None:
         print(f"[transcribe] error for clip {clip_id}: {msg}")
         _set_clip(sb, clip_id, status="error", error_message=msg[:500])
 
+    _maybe_trigger_merge(sb, project_id)
+
+
+IN_FLIGHT_CLIP_STATUSES = {"uploading", "uploading_complete", "transcribing"}
+
+
+def _maybe_trigger_merge(sb, project_id: str) -> None:
+    """Once no clip in the project is still in flight, ask Vercel to merge.
+
+    The merge (merged.json, search docs, visual analysis, embeddings) used to
+    be started only by the project page's poller, so clips that arrive with no
+    browser open (Dropbox ingest) stopped at transcribed_raw. Merge is an
+    idempotent rebuild, so a duplicate call from the page is harmless.
+    """
+    import httpx
+
+    try:
+        rows = sb.table("clips").select("status").eq("project_id", project_id).execute().data or []
+        if any(r["status"] in IN_FLIGHT_CLIP_STATUSES for r in rows):
+            return
+        if not any(r["status"] in ("transcribed_raw", "aligned") for r in rows):
+            return
+        base = os.environ.get("LYRICSYNC_BASE_URL", "https://lyricsync-ten.vercel.app").rstrip("/")
+        r = httpx.post(
+            f"{base}/api/projects/{project_id}/merge",
+            headers={"x-webhook-secret": os.environ.get("MODAL_WEBHOOK_SECRET", "")},
+            timeout=120.0,
+        )
+        print(f"[transcribe] merge trigger for {project_id} → {r.status_code}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[transcribe] merge trigger failed: {exc}")
+
 
 # ---------------------------------------------------------------------------
 # P1-07: Align & Merge Task
