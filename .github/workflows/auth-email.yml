@@ -1,0 +1,62 @@
+name: Auth emails
+
+# Pushes the branded sign-in email templates in supabase/templates/ to the
+# hosted Supabase project (Management API: PATCH /v1/projects/{ref}/config/auth).
+#
+#   - On a PR: prints the current, non-secret email settings (sender, whether
+#     custom SMTP is set, email rate limit) and the subjects that would change.
+#   - On merge to main: applies the subjects + HTML.
+#
+# Uses the same SUPABASE_ACCESS_TOKEN secret as db-migrate.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/templates/**"
+      - ".github/workflows/auth-email.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "supabase/templates/**"
+      - ".github/workflows/auth-email.yml"
+
+jobs:
+  auth-email:
+    name: Sync auth email templates
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ywfdqggvqrapwvxdzrfi
+      API: https://api.supabase.com/v1/projects/ywfdqggvqrapwvxdzrfi/config/auth
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show current email settings (no secrets)
+        run: |
+          curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API" | jq '{
+            site_url, mailer_otp_exp, rate_limit_email_sent,
+            smtp_configured: ((.smtp_host // "") != ""),
+            smtp_sender_name, smtp_admin_email,
+            mailer_subjects_magic_link, mailer_subjects_confirmation
+          }'
+
+      - name: Build payload
+        run: |
+          jq -n \
+            --rawfile magic supabase/templates/magic_link.html \
+            --rawfile confirm supabase/templates/confirmation.html \
+            '{
+              mailer_subjects_magic_link: "Your LyricSync sign-in link",
+              mailer_templates_magic_link_content: $magic,
+              mailer_subjects_confirmation: "Sign in to LyricSync",
+              mailer_templates_confirmation_content: $confirm
+            }' > payload.json
+          jq '{mailer_subjects_magic_link, mailer_subjects_confirmation}' payload.json
+
+      - name: Apply templates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          curl -fsS -X PATCH -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            -H "Content-Type: application/json" --data @payload.json "$API" \
+            | jq '{mailer_subjects_magic_link, mailer_subjects_confirmation}'

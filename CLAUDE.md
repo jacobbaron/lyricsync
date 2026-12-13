@@ -261,6 +261,9 @@ is library-wide. Look lyrics up there instead of asking for them:
 any library member (`web/src/lib/auth/access.ts`). To give someone access, add
 them with `POST /api/library/members {library_id, email, role}`; they then
 sign in at /login with that email.
+The sign-in emails (magic link + first-time confirmation) are
+`supabase/templates/*.html`; `.github/workflows/auth-email.yml` pushes them to
+the hosted project on merge.
 
 ## Lyrics (sung audio — align known text, don't transcribe it)
 
