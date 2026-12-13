@@ -3,13 +3,14 @@
 -- Moves the library from rigid projects toward tags in a hierarchy:
 --   tags               — library-wide taxonomy. A tag has an optional parent, so
 --                        "Studio build › Acoustic panels › Hanging" is three
---                        rows. `kind` says what sort of thing it names. Tags the
---                        librarian invents start as status 'proposed' and turn
---                        'active' the first time a person approves one of its uses.
+--                        rows. `kind` says what sort of thing it names. A tag
+--                        is 'proposed' only when the librarian asks a person to
+--                        settle it; it turns 'active' once a use is approved.
 --   clip_tags          — a tag on a clip, optionally on a time range (a moment).
---                        The librarian writes 'proposed'; a person approves or
---                        rejects. Nothing the agent writes is treated as fact
---                        until it is approved.
+--                        The librarian's tags go live ('approved', source
+--                        'agent', reviewed_at null) unless it marks them
+--                        'proposed'; a person can reject any of them, and the
+--                        rejection is kept. See docs/librarian.md.
 --   librarian_runs     — one row per daily run/digest: clips covered, the
 --                        digest text, model + token cost, review status.
 --   clips.librarian_reviewed_at — set once a digest has covered the clip, so
