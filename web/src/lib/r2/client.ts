@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectsCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -166,6 +167,31 @@ export async function deleteObjects(
       }),
     );
   }
+}
+
+/** Delete every object under `prefix` (e.g. a clip's folder: original,
+ * audio, analyses, frames). Refuses an empty or too-short prefix. */
+export async function deletePrefix(prefix: string): Promise<number> {
+  if (!prefix || prefix.split("/").filter(Boolean).length < 4) {
+    throw new Error(`Refusing to delete broad prefix '${prefix}'`);
+  }
+  const bucket = process.env.R2_BUCKET_NAME;
+  if (!bucket) {
+    throw new Error("R2 client misconfigured: R2_BUCKET_NAME not set.");
+  }
+  const client = getClient();
+  let token: string | undefined;
+  let total = 0;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
+    );
+    const keys = (page.Contents ?? []).map((o) => o.Key).filter((k): k is string => !!k);
+    await deleteObjects(keys);
+    total += keys.length;
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return total;
 }
 
 /** Fetch an object from R2 and return its body as a string. */

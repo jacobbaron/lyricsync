@@ -284,9 +284,12 @@ export function StatusPoller({ projectId, initialProject, initialClips }: Props)
     }
   }, []);
 
-  // Remove a clip row that never made it through the pipeline (the server
-  // only allows deleting uploading / uploading_complete / error clips).
-  const handleClipRemove = useCallback(async (clipId: string) => {
+  // Remove a clip and its stored files. The server refuses while it is
+  // transcribing or when a saved cut uses it, and says why.
+  const handleClipRemove = useCallback(async (clipId: string, confirmFirst = false) => {
+    if (confirmFirst && !confirm("Delete this clip, its transcript and analyses? This can't be undone.")) {
+      return;
+    }
     try {
       const res = await fetch(`/api/clips/${clipId}`, { method: "DELETE" });
       if (res.ok || res.status === 404) {
@@ -294,6 +297,7 @@ export function StatusPoller({ projectId, initialProject, initialClips }: Props)
       } else {
         const body = await res.json().catch(() => ({}));
         console.error("[clips] remove failed:", body.error ?? res.status);
+        if (confirmFirst) alert(body.error ?? "Delete failed");
       }
     } catch (err) {
       console.error("[clips] remove failed:", err);
@@ -370,6 +374,14 @@ export function StatusPoller({ projectId, initialProject, initialClips }: Props)
                     >
                       📊 Inspect waveform &amp; speech ▸
                     </Link>
+                  )}
+                  {(clip.status === "transcribed_raw" || clip.status === "aligned") && (
+                    <button
+                      onClick={() => handleClipRemove(clip.id, true)}
+                      className="w-fit text-xs text-zinc-400 hover:text-red-500"
+                    >
+                      Delete clip
+                    </button>
                   )}
                   {/* Recovery: clips stranded in Queued (lost transcribe
                       trigger) or Error are retryable/removable in place —

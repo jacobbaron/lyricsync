@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveAuth } from "@/lib/auth/resolve";
-import { deleteObjects } from "@/lib/r2/client";
+import { deleteObjects, deletePrefix, getObjectText, putObjectJson } from "@/lib/r2/client";
 
 export const runtime = "nodejs";
 
@@ -47,10 +48,54 @@ export async function PATCH(
   return NextResponse.json(data);
 }
 
-// DELETE — removes a clip row that is stuck in uploading or error state.
-// Only clips that haven't been transcribed yet can be deleted; once a clip
-// has been aligned its data is part of the merged transcript.
-const DELETABLE_STATUSES = ["uploading", "uploading_complete", "error"];
+// DELETE — removes a clip and everything stored for it: its R2 folder
+// (original, audio, analyses, frames), its words in the project's merged
+// transcript, and (by cascade) its analyses, tags, alignments and signals.
+//
+// Refused while the clip is mid-transcription (a worker is writing to it) and
+// when a story's timeline uses it, so a delete never breaks a saved cut.
+const BUSY_STATUSES = ["transcribing"];
+
+// Stories whose edit references this clip: by clip_id anywhere (cross-project
+// timeline items), or by filename in the clip's own project — unless another
+// clip there has the same filename (e.g. a camera proxy), which would still
+// resolve that reference after the delete.
+async function storiesUsingClip(
+  supabase: SupabaseClient,
+  clip: { id: string; project_id: string; filename: string },
+): Promise<{ id: string; title: string | null }[]> {
+  const found = new Map<string, { id: string; title: string | null }>();
+  const add = (rows: { id: string; title: string | null }[] | null) =>
+    (rows ?? []).forEach((r) => found.set(r.id, r));
+
+  const { data: byId } = await supabase
+    .from("stories")
+    .select("id, title")
+    .contains("timeline_json", { tracks: [{ items: [{ clip_id: clip.id }] }] });
+  add(byId);
+
+  const { count: twins } = await supabase
+    .from("clips")
+    .select("id", { count: "exact", head: true })
+    .eq("project_id", clip.project_id)
+    .eq("filename", clip.filename)
+    .neq("id", clip.id);
+  if (!twins) {
+    const { data: byTimeline } = await supabase
+      .from("stories")
+      .select("id, title")
+      .eq("project_id", clip.project_id)
+      .contains("timeline_json", { tracks: [{ items: [{ source: clip.filename }] }] });
+    add(byTimeline);
+    const { data: byRanges } = await supabase
+      .from("stories")
+      .select("id, title")
+      .eq("project_id", clip.project_id)
+      .contains("ranges_json", [{ source: clip.filename }]);
+    add(byRanges);
+  }
+  return [...found.values()];
+}
 
 export async function DELETE(
   request: Request,
@@ -64,25 +109,56 @@ export async function DELETE(
   }
   const { supabase } = auth;
 
-  // Fetch first to check status (RLS ensures ownership via projects join)
+  // RLS ensures the caller can see (and so delete) this clip.
   const { data: clip } = await supabase
     .from("clips")
-    .select("id, status, r2_key, transcript_r2_key")
+    .select("id, status, project_id, filename, r2_key, transcript_r2_key")
     .eq("id", clipId)
     .maybeSingle();
 
   if (!clip) {
     return NextResponse.json({ error: "Clip not found" }, { status: 404 });
   }
-  if (!DELETABLE_STATUSES.includes(clip.status)) {
+  if (BUSY_STATUSES.includes(clip.status)) {
     return NextResponse.json(
-      { error: `Cannot delete clip with status '${clip.status}'` },
+      { error: `Clip is still ${clip.status}; try again when it finishes` },
       { status: 409 },
     );
   }
 
-  // Purge the R2 objects before the row so deleting never orphans storage.
+  const usedBy = await storiesUsingClip(supabase, clip);
+  if (usedBy.length > 0) {
+    return NextResponse.json(
+      {
+        error: "Clip is used in a saved cut; remove it from the cut first",
+        stories: usedBy,
+      },
+      { status: 409 },
+    );
+  }
+
+  // Storage first, so a failure leaves the row (and nothing orphaned).
+  const prefix = `projects/${clip.project_id}/clips/${clip.id}/`;
+  await deletePrefix(prefix);
   await deleteObjects([clip.r2_key, clip.transcript_r2_key]);
+
+  // Drop this clip's words from the project's merged transcript. Words carry
+  // source_path = the clip's r2_key, which is unique (filenames are not).
+  if (clip.r2_key) {
+    const mergedKey = `projects/${clip.project_id}/merged.json`;
+    try {
+      const merged = JSON.parse(await getObjectText(mergedKey)) as {
+        words?: { source_path?: string }[];
+      };
+      if (Array.isArray(merged.words)) {
+        const before = merged.words.length;
+        merged.words = merged.words.filter((w) => w.source_path !== clip.r2_key);
+        if (merged.words.length !== before) await putObjectJson(mergedKey, merged);
+      }
+    } catch {
+      // No merged transcript yet — nothing to prune.
+    }
+  }
 
   const { error } = await supabase.from("clips").delete().eq("id", clipId);
   if (error) {
