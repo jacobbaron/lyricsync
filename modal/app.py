@@ -2206,7 +2206,12 @@ def _analyze_worker(analysis_id: str) -> None:
     import time
     import traceback
 
-    from visual import build_prompt, format_visual_track, parse_visual_response
+    from visual import (
+        build_prompt,
+        fit_video_sampling,
+        format_visual_track,
+        parse_visual_response,
+    )
 
     # sb is initialized before the try block so the except can write errors back.
     # Use limit(1) instead of maybe_single() — maybe_single() throws an
@@ -2362,7 +2367,18 @@ def _analyze_worker(analysis_id: str) -> None:
 
             # 4. Generate. media_resolution is best-effort across SDK versions.
             cfg_kwargs: dict = {"response_mime_type": "application/json", "temperature": 0.4}
-            mr = variant.get("media_resolution")
+            # Long clips: lower fps / resolution so the request fits
+            # Gemini's 1M-token input limit (a 34-min session at fps=3 HIGH
+            # is ~1.8M tokens and failed with a 400).
+            fps, mr = fit_video_sampling(
+                duration,
+                variant.get("fps"),
+                variant.get("media_resolution"),
+                text_tokens=len(prompt) // 3,
+            )
+            if (fps, mr) != (variant.get("fps"), variant.get("media_resolution")):
+                step(f"long clip: sampling lowered to fps={fps}, {mr}")
+            debug["sampling"] = {"fps": fps, "media_resolution": mr}
             if mr:
                 try:
                     cfg_kwargs["media_resolution"] = getattr(types.MediaResolution, mr)
@@ -2373,7 +2389,6 @@ def _analyze_worker(analysis_id: str) -> None:
             # video_metadata; default is 1 fps which is too coarse for fleeting
             # expressions. Build an explicit Part referencing the uploaded file
             # so we can attach it; fall back to the plain form if unsupported.
-            fps = variant.get("fps")
             video_part: object = gfile
             if fps:
                 try:
