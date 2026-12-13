@@ -511,5 +511,12 @@ source on `content_hash`), and sends each new video to Modal `ingest_copy`
 `_transcribe_worker`). Retention `relay` deletes the Dropbox file after a
 verified copy; `keep` leaves it. Clips land in the chosen project or an
 auto-created "Inbox". Env: `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` (Vercel);
-`MODAL_INGEST_URL` optional (derived from `MODAL_TRANSCRIBE_URL`). Debug:
+`MODAL_INGEST_URL` optional (derived from `MODAL_TRANSCRIBE_URL`).
+**Zips** (e.g. Google Takeout, which Dropbox can't extract over ~1 GB) are
+unpacked by the worker (`modal/ingest_archive.py`): only videos become clips
+(one `ingest_items` row each, deduped on the video's sha256), capture time from
+Takeout JSON sidecars; the zip is relay-deleted only if every video succeeded;
+a zip with no videos is left in place. Each Takeout part is its own complete zip.
+After the last clip in a project finishes transcribing, the worker calls
+`/api/projects/{id}/merge` itself (webhook secret) — no browser needed. Debug:
 `select * from ingest_items order by created_at desc`.
