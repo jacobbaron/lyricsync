@@ -352,3 +352,17 @@ class TestGenerateWorker:
         updates = [str(c) for c in sb.table.return_value.update.call_args_list]
         assert any("error" in u for u in updates), \
             "Project not set to error on unknown source"
+
+
+class TestCaptureTime:
+    """recorded_at: placeholder dates are rejected; Pixel filenames are UTC."""
+
+    def test_epoch_placeholder_is_not_a_capture_time(self):
+        assert app._parse_creation_time("1970-01-01T00:00:00.000000Z") is None
+        assert app._parse_creation_time("1904-01-01T00:00:00Z") is None
+        assert app._parse_creation_time("2026-04-25T17:22:54Z").startswith("2026-04-25T17:22:54")
+
+    def test_pixel_filename_is_utc(self):
+        assert app._time_from_filename("PXL_20260425_225613020.TS.mp4") == "2026-04-25T22:56:13.020000+00:00"
+        assert app._time_from_filename("IMG_6779.MOV") is None
+        assert app._time_from_filename(None) is None

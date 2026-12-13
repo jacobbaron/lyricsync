@@ -38,7 +38,7 @@ def test_context_block_names_people_songs_and_tags():
     block = format_library_context(CTX)
     for s in ("The Goobers", "Mugs Oct 7", "Jacob (person)", "also called Georgie",
               "tabby cat", "People / Jacob", '"Mugs"', "where did all the mugs go",
-              "Music / Mixing session", "never guess a name"):
+              "Music / Mixing session", "never assign it"):
         assert s in block, s
 
 
@@ -61,7 +61,7 @@ def test_no_real_speech_flag_withholds_transcript():
 def test_long_lyrics_are_clipped():
     ctx = {"songs": [{"title": "Long", "lyrics": "la " * 500}]}
     block = format_library_context(ctx)
-    assert len(block) < 1500 and "…" in block
+    assert len(block) < 2500 and "…" in block
 
 
 # ── long clips fit Gemini's input limit; list-wrapped JSON parses ──────────
@@ -96,3 +96,16 @@ def test_very_long_clip_drops_to_low_resolution():
 def test_list_wrapped_response_is_unwrapped():
     out = parse_visual_response('[{"summary": "x", "segments": [], "highlights": []}]', 10)
     assert out["summary"] == "x"
+
+
+def test_roster_names_are_not_guessed_onto_strangers():
+    block = format_library_context(CTX)
+    assert "a roster, not a list of who is in this clip" in block
+    assert "Jacob (person): no description of what they look like" in block
+    assert "can NOT be recognized by" in block and "a recording studio" in block
+
+
+def test_confirmed_tag_definitions_reach_the_prompt():
+    ctx = dict(CTX, clip_tags=[{"path": "Music / Q Division session", "name": "Q Division session",
+                                "kind": "activity", "definition": "Jake on drums"}])
+    assert "- Music / Q Division session: Jake on drums" in format_library_context(ctx)

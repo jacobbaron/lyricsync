@@ -151,22 +151,28 @@ def format_library_context(ctx: dict | None) -> str:
 
     entities = ctx.get("entities") or []
     if entities:
-        lines.append("Who and what recurs in this library:")
+        lines.append(
+            "Who and what recurs ELSEWHERE in this library (a roster, not a "
+            "list of who is in this clip):"
+        )
         for e in entities:
             desc = f"- {e.get('name')} ({e.get('kind')})"
             if e.get("aliases"):
                 desc += f", also called {', '.join(e['aliases'])}"
             if e.get("definition"):
                 desc += f": {_clip(e['definition'], 200)}"
+            else:
+                desc += ": no description of what they look like"
             lines.append(desc)
 
     clip_tags = ctx.get("clip_tags") or []
     if clip_tags:
-        lines.append(
-            "Already confirmed for THIS clip (treat as ground truth): "
-            + "; ".join(str(t.get("path") or t.get("name")) for t in clip_tags)
-            + "."
-        )
+        lines.append("Already confirmed for THIS clip (treat as ground truth):")
+        for t in clip_tags:
+            row = f"- {t.get('path') or t.get('name')}"
+            if t.get("definition"):
+                row += f": {_clip(t['definition'], 300)}"
+            lines.append(row)
 
     clip_songs = ctx.get("clip_songs") or []
     if clip_songs:
@@ -200,10 +206,22 @@ def format_library_context(ctx: dict | None) -> str:
         "clip. Use it to name people, pets, places, brands and songs precisely:\n"
         + "\n".join(lines)
         + "\n\nNaming rules:\n"
-        "- Use a person's or pet's NAME when this clip's confirmed tags list "
-        "them, someone says the name in the clip, or they are unmistakable from "
-        "the descriptions above. If you can't tell which one it is, describe "
-        "them neutrally (\"a person\", \"a cat\") — never guess a name.\n"
+        "- Use a person's or pet's NAME only when (a) this clip's confirmed "
+        "tags list them, (b) someone in the clip says the name to or about "
+        "the person on screen, or (c) their description above says what they "
+        "look like and the person on screen clearly matches it. A name with "
+        "no description of what they look like can NOT be recognized by "
+        "sight: never assign it to someone just because they are the only "
+        "person of that kind the roster lists, or because they own the "
+        "library or might be filming. When confirmed tags give a roster with "
+        "roles (e.g. who played drums), you may name the person on screen "
+        "by the role they are visibly playing, but only when exactly one "
+        "person in that roster has that role. Otherwise describe them by "
+        "what they do (\"a drummer\", \"a guitarist\", \"a cat\").\n"
+        "- Name a place the same way: only when it is confirmed for this "
+        "clip, or its description clearly matches what you see. Otherwise "
+        "describe it generically (\"a recording studio\") — never pick a "
+        "place from the roster because it looks similar.\n"
         "- Name a song only when it is confirmed for this clip or the sung "
         "words clearly match catalog lyrics; give its title, not a paraphrase "
         "of its lyrics.\n"
