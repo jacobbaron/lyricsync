@@ -36,9 +36,10 @@ export default async function DropboxSettingsPage({
       </header>
       <div className="flex flex-col gap-4 px-4 py-6 max-w-lg mx-auto w-full">
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Videos you save to your watched Dropbox folder (default{" "}
-          <span className="font-medium">/Lyricsync</span>) are copied into LyricSync and
-          processed automatically. Nothing outside that folder is copied or deleted.
+          Videos you save to <span className="font-medium">Apps/LyricSync</span> in your
+          Dropbox are copied into LyricSync and processed automatically. LyricSync can only
+          see that one folder. Camera proxies (a Proxy folder) and repeat uploads of the
+          same clip are ignored.
         </p>
         {sp.error && (
           <p className="text-sm text-red-600">{ERRORS[sp.error] ?? `Error: ${sp.error}`}</p>

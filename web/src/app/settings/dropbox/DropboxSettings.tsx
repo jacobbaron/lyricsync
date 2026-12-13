@@ -141,7 +141,7 @@ export function DropboxSettings({
           setFolderDraft(null);
         }}
       >
-        <span className="font-medium">Watched Dropbox folder</span>
+        <span className="font-medium">Subfolder to watch (/ = all of Apps/LyricSync)</span>
         <div className="flex gap-2">
           <input
             className="flex-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1.5"

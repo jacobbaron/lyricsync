@@ -63,11 +63,12 @@ export async function GET(request: Request) {
       enabled: true,
       last_error: null,
       // Re-connecting (possibly with a different Dropbox app) starts a fresh
-      // listing; the folder defaults to DROPBOX_WATCH_FOLDER (e.g. /Lyricsync).
+      // listing. The folder defaults to the app folder root ("") unless
+      // DROPBOX_WATCH_FOLDER is set (only meaningful for a Full Dropbox app).
       cursor: null,
       folder_path:
         (existing?.folder_path as string | undefined) ||
-        normalizeFolder(process.env.DROPBOX_WATCH_FOLDER ?? "/Lyricsync"),
+        normalizeFolder(process.env.DROPBOX_WATCH_FOLDER ?? ""),
     };
     const { data: row, error } = existing
       ? await sb.from("ingest_sources").update(fields).eq("id", existing.id).select("id").single()

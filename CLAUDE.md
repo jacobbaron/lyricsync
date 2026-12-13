@@ -487,10 +487,13 @@ Lifecycle, routes and the run checklist: `docs/librarian.md`.
 ## Dropbox ingest (auto-import from a connected Dropbox)
 
 Each person connects their own Dropbox on **Settings → Dropbox**
-(`/settings/dropbox`). The Dropbox app has **Full Dropbox** access but ingest
-only lists, copies and (relay) deletes inside the source's `folder_path`
-(default `/Lyricsync`, where Blackmagic Camera saves; `DROPBOX_WATCH_FOLDER`
-overrides). Blackmagic `Proxy/` files are skipped; byte-identical re-uploads
+(`/settings/dropbox`). The Dropbox app uses **App folder** access (Jacob chose
+this over Full Dropbox for privacy), so the token only sees `Apps/LyricSync`.
+On iOS, Apps/ shows in the Files app only with Dropbox's *classic* Files
+integration (Dropbox app → Account → Settings → Native Files.app integration).
+Ingest lists, copies and (relay) deletes only inside the source's
+`folder_path`, relative to that root (default `""` = whole app folder;
+`DROPBOX_WATCH_FOLDER` overrides for new connections). Blackmagic `Proxy/` files are skipped; byte-identical re-uploads
 (`x (1).mov`) dedupe on `content_hash` and are freed in relay mode. Flow: Dropbox webhook `POST /api/webhooks/dropbox`
 (HMAC-checked) or Modal's 15-minute `dropbox_poll` → `POST
 /api/integrations/dropbox/poll` → `web/src/lib/dropbox/sync.ts` lists changes
