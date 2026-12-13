@@ -29,6 +29,8 @@ export interface ClipContext {
   recorded_at: string | null;
   created_at: string;
   visual_summary: string | null;
+  /** who wrote visual_summary: gemini | librarian | human */
+  visual_summary_source: string | null;
   highlights: Array<{ time?: number; kind?: string; description?: string }>;
   transcript_engine: string | null;
   transcript_lines: TranscriptLine[];
@@ -243,7 +245,7 @@ export async function clipContexts(
   const [clipsRes, sheetsRes, visRes, linksRes, tagsRes] = await Promise.all([
     supabase
       .from("clips")
-      .select("id, filename, project_id, duration_secs, recorded_at, created_at, visual_description, transcript_r2_key, projects(id, name)")
+      .select("id, filename, project_id, duration_secs, recorded_at, created_at, visual_description, visual_description_source, transcript_r2_key, projects(id, name)")
       .in("id", clipIds),
     supabase
       .from("lyric_sheets")
@@ -255,7 +257,7 @@ export async function clipContexts(
       .select("clip_id, variant, result, created_at")
       .in("clip_id", clipIds)
       .eq("status", "done")
-      .in("variant", ["with_transcript", "context"])
+      .in("variant", ["v2", "with_transcript", "context"])
       .order("created_at", { ascending: false }),
     supabase
       .from("clip_songs")
@@ -291,7 +293,9 @@ export async function clipContexts(
     }
     const fullText = lines.map((l) => l.text).join(" ");
     const vis = (visRes.data ?? []).filter((v) => v.clip_id === c.id);
-    const withT = vis.find((v) => v.variant === "with_transcript")?.result as { highlights?: ClipContext["highlights"] } | undefined;
+    // v2 is the canonical analysis; older clips may only have the retired
+    // with_transcript variant.
+    const withT = (vis.find((v) => v.variant === "v2") ?? vis.find((v) => v.variant === "with_transcript"))?.result as { highlights?: ClipContext["highlights"] } | undefined;
     const project = (Array.isArray(c.projects) ? c.projects[0] : c.projects) as { id: string; name: string } | null;
 
     // Session: other clips recorded within 2 hours (other angles, same take).
@@ -317,6 +321,7 @@ export async function clipContexts(
       recorded_at: c.recorded_at,
       created_at: c.created_at,
       visual_summary: c.visual_description,
+      visual_summary_source: c.visual_description_source ?? null,
       highlights: (withT?.highlights ?? []).slice(0, 30).map((h) => ({ time: h.time, kind: h.kind, description: h.description })),
       transcript_engine: engine,
       transcript_lines: lines.slice(0, MAX_LINES),

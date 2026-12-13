@@ -97,11 +97,127 @@ def format_signals_prompt(signals: dict | None) -> str:
     )
 
 
+# Flag tag that says a clip's transcript is ASR invention (Whisper loops,
+# phantom "thanks for watching" outros). When a clip carries it, the
+# transcript is withheld from the prompt so it can't leak into the summary.
+NO_SPEECH_FLAG = "no real speech"
+
+
+def transcript_is_unreliable(library_context: dict | None) -> bool:
+    """True when the clip's confirmed tags include the "No real speech" flag."""
+    for t in (library_context or {}).get("clip_tags") or []:
+        if t.get("kind") == "flag" and str(t.get("name", "")).strip().lower() == NO_SPEECH_FLAG:
+            return True
+    return False
+
+
+def _clip(text: object, limit: int) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
+
+
+def format_library_context(ctx: dict | None) -> str:
+    """Render what the library already knows into a prompt block, so Gemini
+    can write "Jacob and Sydney perform Mugs" instead of "a pianist performs a
+    song about a messy house".
+
+    `ctx` (built by app._load_library_context from the DB; every key optional):
+      library    — library name
+      project    — the clip's project name
+      entities   — [{name, kind (person|pet|place|brand), definition, aliases}]
+                   from the tag taxonomy: who and what recurs in this library
+      clip_tags  — [{path, name, kind, definition}] tags already confirmed on
+                   this clip (by the librarian or a person)
+      clip_songs — [title] catalog songs confirmed on this clip
+      songs      — [{title, aliases, lyrics}] the song catalog; `lyrics` is an
+                   excerpt of the current lyric sheet
+      vocabulary — [path] active tag paths (topics/activities), for wording
+
+    Returns "" when there's nothing useful, so the prompt is unchanged.
+    """
+    if not ctx:
+        return ""
+    lines: list[str] = []
+
+    lib = ctx.get("library")
+    proj = ctx.get("project")
+    if lib or proj:
+        where = []
+        if lib:
+            where.append(f'the video library "{lib}"')
+        if proj:
+            where.append(f'filed under the project "{proj}"')
+        lines.append("This clip is from " + ", ".join(where) + ".")
+
+    entities = ctx.get("entities") or []
+    if entities:
+        lines.append("Who and what recurs in this library:")
+        for e in entities:
+            desc = f"- {e.get('name')} ({e.get('kind')})"
+            if e.get("aliases"):
+                desc += f", also called {', '.join(e['aliases'])}"
+            if e.get("definition"):
+                desc += f": {_clip(e['definition'], 200)}"
+            lines.append(desc)
+
+    clip_tags = ctx.get("clip_tags") or []
+    if clip_tags:
+        lines.append(
+            "Already confirmed for THIS clip (treat as ground truth): "
+            + "; ".join(str(t.get("path") or t.get("name")) for t in clip_tags)
+            + "."
+        )
+
+    clip_songs = ctx.get("clip_songs") or []
+    if clip_songs:
+        lines.append(
+            "Songs confirmed in THIS clip: " + ", ".join(f'"{s}"' for s in clip_songs) + "."
+        )
+
+    songs = ctx.get("songs") or []
+    if songs:
+        lines.append(
+            "Song catalog (original songs; a sung lyric matching one of these "
+            "identifies the song):"
+        )
+        for s in songs:
+            row = f'- "{s.get("title")}"'
+            if s.get("aliases"):
+                row += f" (aka {', '.join(s['aliases'])})"
+            if s.get("lyrics"):
+                row += f": {_clip(s['lyrics'], 240)}"
+            lines.append(row)
+
+    vocab = ctx.get("vocabulary") or []
+    if vocab:
+        lines.append("Library topics: " + "; ".join(vocab[:80]) + ".")
+
+    if not lines:
+        return ""
+
+    return (
+        "\n\nLIBRARY CONTEXT — what is already known about this library and "
+        "clip. Use it to name people, pets, places, brands and songs precisely:\n"
+        + "\n".join(lines)
+        + "\n\nNaming rules:\n"
+        "- Use a person's or pet's NAME when this clip's confirmed tags list "
+        "them, someone says the name in the clip, or they are unmistakable from "
+        "the descriptions above. If you can't tell which one it is, describe "
+        "them neutrally (\"a person\", \"a cat\") — never guess a name.\n"
+        "- Name a song only when it is confirmed for this clip or the sung "
+        "words clearly match catalog lyrics; give its title, not a paraphrase "
+        "of its lyrics.\n"
+        "- Prefer the library's own words (project, brand, topic names) over "
+        "generic ones.\n"
+    )
+
+
 def build_prompt(
     duration_secs: float | None,
     strategy: str = "default",
     transcript_text: str | None = None,
     signals: dict | None = None,
+    library_context: dict | None = None,
 ) -> str:
     """Build the Gemini instruction asking for timestamped visual JSON.
 
@@ -126,7 +242,15 @@ def build_prompt(
 
     Gemini ingests the audio track of an uploaded video by default, so "default"
     only *asks* it to ignore speech; "audio_aware"/"transcript" lean into it.
+
+    library_context: what the library already knows (people, pets, songs,
+    tags, this clip's confirmed tags) — see format_library_context. Lets the
+    summary name things instead of describing strangers. When the clip is
+    flagged "No real speech", the transcript is withheld entirely.
     """
+    context_block = format_library_context(library_context)
+    if transcript_is_unreliable(library_context):
+        transcript_text = None
     dur = (
         f"The clip is about {duration_secs:.1f} seconds long. "
         if duration_secs and duration_secs > 0
@@ -141,7 +265,8 @@ def build_prompt(
             "that will sit alongside its speech transcript. Watch the clip and, "
             "in 1-3 plain sentences, describe what is happening ON SCREEN: the "
             "setting/location, who or what is visible, and any notable actions or "
-            f"visual events. Be concrete and concise. {dur}\n\n"
+            f"visual events. Be concrete and concise. {dur}"
+            f"{context_block}\n\n"
             "Return ONLY a JSON object (no markdown, no code fences):\n"
             '{"summary": "1-3 sentence visual description of what is on screen"}\n'
         )
@@ -173,7 +298,10 @@ def build_prompt(
             "\n\nHere is the exact, time-aligned transcript of what is said in "
             "this clip (timestamps are seconds from the clip start). Treat it as "
             "ground truth for the words; use the audio only for tone/emotion and "
-            "the video for everything visual:\n"
+            "the video for everything visual. It is machine-generated: if a "
+            "line doesn't match what you actually hear (e.g. a sign-off or "
+            "repeated phrase over silence or music), ignore that line and never "
+            "repeat it in your output:\n"
             f"{transcript_text.strip()}\n"
         )
 
@@ -232,11 +360,14 @@ def build_prompt(
 
     return (
         f"{intro}"
+        f"{context_block}"
         f"{transcript_block}"
         f"{signals_block}\n\n"
         "Return ONLY a JSON object (no markdown, no code fences) with this shape:\n"
         "{\n"
-        '  "summary": "one or two sentences on what this clip shows",\n'
+        '  "summary": "one or two sentences: who (by name when known), doing '
+        'what, where, and which song if any — written so someone searching '
+        'the library would find it",\n'
         '  "segments": [\n'
         '    {"start": <seconds>, "end": <seconds>, '
         '"shot": "wide|medium|close|other", "description": "what is visible"}\n'

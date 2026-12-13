@@ -61,6 +61,15 @@ const SongProposal = z.object({
   end_s: z.number().min(0).nullable().optional(),
   propose: z.boolean().optional(),
 });
+// A rewrite of a clip's description (clips.visual_description). Gemini writes
+// the first one; the librarian corrects it with what it knows from tagging
+// (names, songs, what's really going on, no transcript hallucinations). A
+// description a person wrote is never overwritten.
+const DescriptionRewrite = z.object({
+  clip_id: z.string().uuid(),
+  description: z.string().trim().min(1).max(1000),
+  reason: z.string().max(1000).optional(),
+});
 const Body = z.object({
   library_id: z.string().uuid().optional(),
   clip_ids: z.array(z.string().uuid()).max(500),
@@ -71,6 +80,7 @@ const Body = z.object({
   cost_usd: z.number().nonnegative().optional(),
   tags: z.array(TagProposal).max(2000).default([]),
   songs: z.array(SongProposal).max(500).default([]),
+  descriptions: z.array(DescriptionRewrite).max(500).default([]),
   dry_run: z.boolean().optional(),
 });
 
@@ -89,7 +99,7 @@ export async function POST(request: Request) {
     if (!library) return NextResponse.json({ error: "No library" }, { status: 404 });
 
     // Every referenced clip must be visible to the caller and in this library.
-    const allClips = [...new Set([...b.clip_ids, ...b.tags.map((t) => t.clip_id), ...b.songs.map((s) => s.clip_id)])];
+    const allClips = [...new Set([...b.clip_ids, ...b.tags.map((t) => t.clip_id), ...b.songs.map((s) => s.clip_id), ...b.descriptions.map((d) => d.clip_id)])];
     if (allClips.length) {
       const { data: found, error } = await supabase.from("clips").select("id, library_id").in("id", allClips);
       if (error) throw new Error(error.message);
@@ -98,7 +108,13 @@ export async function POST(request: Request) {
       if (missing.length) return NextResponse.json({ error: "Unknown clips", clip_ids: missing }, { status: 400 });
     }
     if (b.dry_run) {
-      return NextResponse.json({ dry_run: true, clips: allClips.length, tags: b.tags.length, songs: b.songs.length });
+      return NextResponse.json({
+        dry_run: true,
+        clips: allClips.length,
+        tags: b.tags.length,
+        songs: b.songs.length,
+        descriptions: b.descriptions.length,
+      });
     }
 
     const { data: run, error: runErr } = await supabase
@@ -204,6 +220,38 @@ export async function POST(request: Request) {
       }
     }
 
+    // Description rewrites: skip ones a person wrote, record before/after on
+    // the run so a correction can be reviewed or reverted.
+    const descriptionLog: { clip_id: string; before: string | null; after: string; reason: string | null }[] = [];
+    const descriptionsSkipped: string[] = [];
+    if (b.descriptions.length) {
+      const ids = [...new Set(b.descriptions.map((d) => d.clip_id))];
+      const { data: current, error } = await supabase
+        .from("clips")
+        .select("id, visual_description, visual_description_source")
+        .in("id", ids);
+      if (error) throw new Error(error.message);
+      const byId = new Map((current ?? []).map((c) => [c.id, c]));
+      for (const d of b.descriptions) {
+        const c = byId.get(d.clip_id);
+        if (c?.visual_description_source === "human") {
+          descriptionsSkipped.push(d.clip_id);
+          continue;
+        }
+        if (c?.visual_description === d.description) continue;
+        const { error: upErr } = await supabase
+          .from("clips")
+          .update({ visual_description: d.description, visual_description_source: "librarian" })
+          .eq("id", d.clip_id);
+        if (upErr) throw new Error(upErr.message);
+        descriptionLog.push({ clip_id: d.clip_id, before: c?.visual_description ?? null, after: d.description, reason: d.reason ?? null });
+      }
+      if (descriptionLog.length) {
+        const { error: logErr } = await supabase.from("librarian_runs").update({ descriptions: descriptionLog }).eq("id", run.id);
+        if (logErr) throw new Error(logErr.message);
+      }
+    }
+
     if (b.clip_ids.length) {
       const { error } = await supabase
         .from("clips")
@@ -213,7 +261,15 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { run_id: run.id, tags_proposed: inserted, tags_skipped: skipped, new_tags: newTags, songs_proposed: songsInserted },
+      {
+        run_id: run.id,
+        tags_proposed: inserted,
+        tags_skipped: skipped,
+        new_tags: newTags,
+        songs_proposed: songsInserted,
+        descriptions_rewritten: descriptionLog.length,
+        descriptions_skipped_human: descriptionsSkipped,
+      },
       { status: 201 },
     );
   } catch (err) {
