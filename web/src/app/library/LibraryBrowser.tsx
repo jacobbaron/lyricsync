@@ -194,7 +194,12 @@ export function LibraryBrowser() {
   const anyFilter = tagSel.length || songSel.length || projectSel.length || qParam;
 
   // ── sidebar rows ──────────────────────────────────────────────────────────
-  const maxCount = Math.max(1, data?.total ?? 1);
+  // Bars are scaled to the biggest count anywhere in the sidebar, so a glance
+  // shows what dominates the library (or the current filtered slice).
+  const maxCount = Math.max(
+    1,
+    ...[...facet.tags.values(), ...facet.songs.values(), ...(projectSel.length ? [] : facet.projects.values())].map(count),
+  );
 
   const facetRow = ({
     id,
