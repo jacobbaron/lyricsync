@@ -10,6 +10,8 @@ const TOKEN_URL = "https://api.dropboxapi.com/oauth2/token";
 const API = "https://api.dropboxapi.com/2";
 
 export const VIDEO_EXTENSIONS = new Set(["mov", "mp4", "m4v", "hevc", "mkv", "webm"]);
+// Archives (e.g. a Google Takeout export): the worker unpacks the videos inside.
+export const ARCHIVE_EXTENSIONS = new Set(["zip"]);
 
 export function dropboxConfig(): { appKey: string; appSecret: string } | null {
   const appKey = process.env.DROPBOX_APP_KEY;
@@ -182,7 +184,7 @@ export function isProxyPath(pathLower: string | undefined): boolean {
 export function skipReason(e: DropboxEntry): string {
   if (isProxyPath(e.path_lower)) return "camera proxy (low-res copy)";
   if (!e.size || e.size <= 0) return "empty file";
-  return "not a video file";
+  return "not a video or zip file";
 }
 
 // Which files become clips. Only video files; everything else (photos, docs,
@@ -193,7 +195,8 @@ export function classifyEntry(e: DropboxEntry): EntryDecision | null {
   if (!e.size || e.size <= 0) return "skip";
   if (e.name.startsWith(".")) return "skip";
   if (isProxyPath(e.path_lower)) return "skip";
-  return VIDEO_EXTENSIONS.has(extensionOf(e.name)) ? "video" : "skip";
+  const ext = extensionOf(e.name);
+  return VIDEO_EXTENSIONS.has(ext) || ARCHIVE_EXTENSIONS.has(ext) ? "video" : "skip";
 }
 
 // Dropbox signs webhook bodies with HMAC-SHA256 keyed by the app secret.

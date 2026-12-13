@@ -83,6 +83,7 @@ image = (
     .add_local_file(Path(__file__).parent / "transcript.py", "/root/transcript.py")
     .add_local_file(Path(__file__).parent / "timeline.py", "/root/timeline.py")
     .add_local_file(Path(__file__).parent / "stt.py", "/root/stt.py")
+    .add_local_file(Path(__file__).parent / "ingest_archive.py", "/root/ingest_archive.py")
     # Title-card font for render-time text overlays (drawtext).
     .add_local_file(
         Path(__file__).parent / "assets" / "Montserrat.ttf",
@@ -4573,7 +4574,105 @@ def _ingest_inside_folder(path: str | None, folder: str) -> bool:
     return path.lower().startswith(f + "/")
 
 
-@app.function(image=image, secrets=secrets, timeout=3600)
+def _ingest_store_clip(
+    sb, r2, bucket: str, project_id: str, local: Path, filename: str, ext: str,
+    recorded_at: str | None = None,
+) -> str:
+    """Upload one local video to R2 as a new clip and start transcription.
+
+    Size-verified; on any failure the half-made clip row is removed.
+    """
+    fields = {"project_id": project_id, "filename": filename}
+    if recorded_at:
+        fields["recorded_at"] = recorded_at
+    clip_id = sb.table("clips").insert(fields).execute().data[0]["id"]
+    try:
+        key = f"projects/{project_id}/clips/{clip_id}/original.{ext}"
+        r2.upload_file(
+            str(local), bucket, key,
+            ExtraArgs={"ContentType": INGEST_VIDEO_CONTENT_TYPES.get(ext, "application/octet-stream")},
+        )
+        head = r2.head_object(Bucket=bucket, Key=key)
+        if int(head["ContentLength"]) != local.stat().st_size:
+            raise RuntimeError("R2 object size does not match the download")
+    except Exception:
+        sb.table("clips").delete().eq("id", clip_id).execute()
+        raise
+    # Hand off to the same chain a web upload uses.
+    _set_clip(sb, clip_id, r2_key=key, status="transcribing")
+    sb.table("projects").update(
+        {"status": "transcribing", "error_message": None}
+    ).eq("id", project_id).in_(
+        "status", ["uploading", "transcribed", "stories_ready", "done", "error"]
+    ).execute()
+    _transcribe_worker.spawn(clip_id)
+    return clip_id
+
+
+def _ingest_archive(sb, r2, bucket: str, item: dict, project_id: str, zip_path: Path, tmp: Path) -> int:
+    """Import every video inside a zip. Returns how many videos it holds.
+
+    Each video is recorded as its own ingest_items row (content_hash =
+    sha256 of the video), so re-sending the zip, or another Takeout part that
+    repeats a video, never makes a second clip, and a retry skips videos that
+    already made it. Raises if any video failed, so the zip is not deleted.
+    """
+    import zipfile
+
+    from ingest_archive import extract_member, takeout_taken_time, video_members
+
+    with zipfile.ZipFile(zip_path) as zf:
+        members = video_members(zf)
+        names = set(zf.namelist())
+        print(f"[ingest] {item['name']}: {len(members)} video(s) of {len(names)} entries")
+        failures: list[str] = []
+        for info in members:
+            base = Path(info.filename).name
+            ext = _ingest_ext(base)
+            local = tmp / f"member.{ext}"
+            try:
+                digest = extract_member(zf, info, str(local))
+                content_hash = f"sha256:{digest}"
+                existing = sb.table("ingest_items").select("id, status").eq(
+                    "source_id", item["source_id"]
+                ).eq("content_hash", content_hash).limit(1).execute().data
+                if existing and existing[0]["status"] == "done":
+                    print(f"[ingest]   {base}: already imported")
+                    continue
+                recorded_at = takeout_taken_time(zf, info.filename, names)
+                clip_id = _ingest_store_clip(
+                    sb, r2, bucket, project_id, local, base, ext, recorded_at
+                )
+                sb.table("ingest_items").upsert(
+                    {
+                        "source_id": item["source_id"],
+                        "external_id": f"{item['external_id']}#{info.filename}",
+                        "path": f"{item['path']}/{info.filename}",
+                        "name": base,
+                        "size": info.file_size,
+                        "content_hash": content_hash,
+                        "status": "done",
+                        "clip_id": clip_id,
+                        "error": None,
+                    },
+                    on_conflict="source_id,content_hash",
+                ).execute()
+                print(f"[ingest]   {base} → clip {clip_id} (taken {recorded_at})")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ingest]   {base} failed: {exc}")
+                failures.append(f"{base}: {exc}")
+            finally:
+                local.unlink(missing_ok=True)
+    if failures:
+        raise RuntimeError(
+            f"{len(failures)} of {len(members)} videos failed; zip kept. " + "; ".join(failures)[:800]
+        )
+    return len(members)
+
+
+# Big archives (multi-GB Takeout parts): download + unpack + upload can take a
+# while, so allow up to 3 hours. Disk use is the zip plus one video at a time.
+@app.function(image=image, secrets=secrets, timeout=3 * 3600)
 def _ingest_worker(
     item_id: str, project_id: str, access_token: str, retention: str, folder: str = ""
 ) -> None:
@@ -4584,7 +4683,7 @@ def _ingest_worker(
     bucket = os.environ["R2_BUCKET_NAME"]
 
     row = sb.table("ingest_items").select(
-        "id, external_id, path, name, size, status, clip_id"
+        "id, source_id, external_id, path, name, size, status, clip_id"
     ).eq("id", item_id).maybe_single().execute()
     if not row or not row.data:
         print(f"[ingest] item {item_id} not found")
@@ -4594,7 +4693,6 @@ def _ingest_worker(
         print(f"[ingest] item {item_id} already done")
         return
 
-    clip_id = None
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
             ext = _ingest_ext(item["name"])
@@ -4622,37 +4720,26 @@ def _ingest_worker(
             if item.get("size") and got != item["size"]:
                 raise RuntimeError(f"size mismatch: got {got}, expected {item['size']}")
 
-            # 2. Create the clip row, then upload to its key (multipart via boto3).
-            ins = sb.table("clips").insert(
-                {"project_id": project_id, "filename": item["name"]}
-            ).execute()
-            clip_id = ins.data[0]["id"]
-            key = f"projects/{project_id}/clips/{clip_id}/original.{ext}"
-            r2.upload_file(
-                str(local), bucket, key,
-                ExtraArgs={"ContentType": INGEST_VIDEO_CONTENT_TYPES.get(ext, "application/octet-stream")},
-            )
-            head = r2.head_object(Bucket=bucket, Key=key)
-            if int(head["ContentLength"]) != got:
-                raise RuntimeError("R2 object size does not match the download")
-
-        # 3. Hand off to the same chain a web upload uses.
-        _set_clip(sb, clip_id, r2_key=key, status="transcribing")
-        sb.table("projects").update(
-            {"status": "transcribing", "error_message": None}
-        ).eq("id", project_id).in_(
-            "status", ["uploading", "transcribed", "stories_ready", "done", "error"]
-        ).execute()
-        _transcribe_worker.spawn(clip_id)
-        _set_ingest_item(sb, item_id, status="done", clip_id=clip_id, error=None)
-        print(f"[ingest] {item['name']} → clip {clip_id}")
+            if ext == "zip":
+                # 2a. An archive (e.g. Google Takeout): one clip per video inside.
+                n_videos = _ingest_archive(
+                    sb, r2, bucket, item, project_id, local, Path(tmpdir)
+                )
+                if n_videos == 0:
+                    _set_ingest_item(sb, item_id, status="skipped", error="no videos in zip")
+                    print(f"[ingest] {item['name']}: no videos inside — left in Dropbox")
+                    return
+                _set_ingest_item(sb, item_id, status="done", error=None)
+                print(f"[ingest] {item['name']}: {n_videos} video(s) imported")
+            else:
+                # 2b. A single video.
+                clip_id = _ingest_store_clip(
+                    sb, r2, bucket, project_id, local, item["name"], ext
+                )
+                _set_ingest_item(sb, item_id, status="done", clip_id=clip_id, error=None)
+                print(f"[ingest] {item['name']} → clip {clip_id}")
     except Exception as exc:  # noqa: BLE001
         print(f"[ingest] item {item_id} failed: {exc}")
-        if clip_id:
-            try:
-                sb.table("clips").delete().eq("id", clip_id).execute()
-            except Exception:  # noqa: BLE001
-                pass
         _set_ingest_item(sb, item_id, status="error", error=str(exc)[:1000])
         return
 
