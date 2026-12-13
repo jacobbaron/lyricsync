@@ -50,6 +50,18 @@ export function splitPath(path: string): string[] {
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+// Kinds that describe a whole branch (People / Sydney, Places / Deck) pass
+// down to children; a brand's children are what the brand does (activities).
+function inherit(parent: TagRow | null): TagKind {
+  if (!parent) return "topic";
+  if (parent.kind === "brand") return "activity";
+  return parent.kind;
+}
+// A new root takes the leaf's kind only when that kind names the branch.
+function rootKind(kind: TagKind | undefined): TagKind {
+  return kind && ["person", "pet", "place", "brand", "flag"].includes(kind) ? kind : "topic";
+}
+
 export async function loadTags(supabase: SupabaseClient, libraryId: string): Promise<TagRow[]> {
   const { data, error } = await supabase
     .from("tags")
@@ -120,7 +132,7 @@ export async function resolveTagPath(
         parent_id: parent?.id ?? null,
         name: parts[i],
         // The given kind is the leaf's; new parents follow their own parent.
-        kind: isLeaf ? (opts.kind ?? parent?.kind ?? "topic") : (parent?.kind ?? (i === 0 && opts.kind && opts.kind !== "activity" && opts.kind !== "video_type" ? opts.kind : "topic")),
+        kind: isLeaf ? (opts.kind ?? inherit(parent)) : parent ? inherit(parent) : rootKind(opts.kind),
         definition: isLeaf ? (opts.definition ?? null) : null,
         status: opts.status ?? "proposed",
         created_by: opts.createdBy,
