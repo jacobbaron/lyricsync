@@ -32,9 +32,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import modal
@@ -440,7 +441,7 @@ def _transcribe_worker(clip_id: str) -> None:
 
     # Fetch clip row
     row = sb.table("clips").select(
-        "id, r2_key, filename, project_id"
+        "id, r2_key, filename, project_id, recorded_at"
     ).eq("id", clip_id).maybe_single().execute()
 
     if not row.data:
@@ -466,7 +467,14 @@ def _transcribe_worker(clip_id: str) -> None:
             r2.download_file(bucket, r2_key, str(video_path))
 
             # 1b. Read recording timestamp from metadata for wall-clock display.
-            recorded_at = _parse_creation_time(_get_creation_time(video_path))
+            # An existing plausible value (e.g. a Takeout sidecar's capture
+            # time, set at ingest) wins; then file metadata; then a capture
+            # time encoded in the filename (Pixel's PXL_YYYYMMDD_HHMMSSmmm).
+            recorded_at = None
+            if not _plausible_capture_time(clip.get("recorded_at")):
+                recorded_at = _parse_creation_time(
+                    _get_creation_time(video_path)
+                ) or _time_from_filename(clip.get("filename"))
             print(f"[transcribe] recorded_at={recorded_at!r}")
 
             # 2. Extract audio — 16 kHz mono MP3 (matches transcribe.py)
@@ -631,9 +639,43 @@ def _parse_creation_time(raw: str | None) -> str | None:
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).isoformat()
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00")).isoformat()
     except ValueError:
         return None
+    # Re-encoded exports (Google Photos/Takeout, some editors) write the
+    # epoch (1970-01-01) or 1904-01-01 as a placeholder: not a capture time.
+    return value if _plausible_capture_time(value) else None
+
+
+def _plausible_capture_time(value: str | None) -> bool:
+    """True for a timestamp that could be a real phone capture (year ≥ 2000)."""
+    if not value:
+        return False
+    try:
+        return int(str(value)[:4]) >= 2000
+    except ValueError:
+        return False
+
+
+# Pixel camera names files after the capture instant in UTC:
+# PXL_20260425_225613020.TS.mp4 → 2026-04-25T22:56:13.020Z.
+_PXL_NAME = re.compile(r"^PXL_(\d{8})_(\d{6})(\d{3})?")
+
+
+def _time_from_filename(filename: str | None) -> str | None:
+    """Capture time encoded in a camera filename, when the format says the
+    zone (only Pixel's PXL_, which is UTC). Other cameras' names are local
+    time with no zone, so they are not guessed."""
+    m = _PXL_NAME.match(Path(filename or "").name)
+    if not m:
+        return None
+    try:
+        t = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S").replace(
+            tzinfo=timezone.utc, microsecond=int(m.group(3) or 0) * 1000
+        )
+    except ValueError:
+        return None
+    return t.isoformat() if _plausible_capture_time(t.isoformat()) else None
 
 
 def _words_from(data: dict) -> list[dict]:
