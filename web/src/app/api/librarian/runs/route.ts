@@ -153,7 +153,15 @@ export async function POST(request: Request) {
         .select("clip_id, tag_id, start_s")
         .in("clip_id", [...new Set(rows.map((r) => r.clip_id))]);
       const have = new Set((existing ?? []).filter((e) => e.start_s == null).map((e) => `${e.clip_id}:${e.tag_id}`));
-      const fresh = rows.filter((r) => r.start_s != null || !have.has(`${r.clip_id}:${r.tag_id}`));
+      // Also drop repeats within this batch (same clip, tag and start), which
+      // would otherwise trip the unique index and fail the whole insert.
+      const batch = new Set<string>();
+      const fresh = rows.filter((r) => {
+        const k = `${r.clip_id}:${r.tag_id}:${r.start_s ?? ""}`;
+        if (batch.has(k)) return false;
+        batch.add(k);
+        return r.start_s != null || !have.has(`${r.clip_id}:${r.tag_id}`);
+      });
       skipped = rows.length - fresh.length;
       if (fresh.length) {
         const { error } = await supabase.from("clip_tags").insert(fresh);
@@ -169,8 +177,14 @@ export async function POST(request: Request) {
         .select("clip_id, song_id, start_s")
         .in("clip_id", [...new Set(b.songs.map((s) => s.clip_id))]);
       const have = new Set((existing ?? []).filter((e) => e.start_s == null).map((e) => `${e.clip_id}:${e.song_id}`));
+      const seenSongs = new Set<string>();
       const fresh = b.songs
-        .filter((s) => s.start_s != null || !have.has(`${s.clip_id}:${s.song_id}`))
+        .filter((s) => {
+          const k = `${s.clip_id}:${s.song_id}:${s.start_s ?? ""}`;
+          if (seenSongs.has(k)) return false;
+          seenSongs.add(k);
+          return s.start_s != null || !have.has(`${s.clip_id}:${s.song_id}`);
+        })
         .map((s) => ({
           clip_id: s.clip_id,
           song_id: s.song_id,
