@@ -425,6 +425,53 @@ def normalize_timestamp(value: object) -> float | None:
     return f if math.isfinite(f) and f >= 0 else None
 
 
+# Gemini's input limit is 1,048,576 tokens. Measured on a 34-min clip at fps=3,
+# MEDIA_RESOLUTION_HIGH: 1,781,062 tokens ≈ 868/s ≈ 3 × 279 per frame + ~32/s
+# of audio. LOW is ~66 per frame. Keep headroom for the prompt + transcript.
+GEMINI_INPUT_TOKEN_LIMIT = 1_048_576
+_TOKENS_PER_FRAME = {
+    "MEDIA_RESOLUTION_LOW": 66,
+    "MEDIA_RESOLUTION_MEDIUM": 258,
+    "MEDIA_RESOLUTION_HIGH": 280,
+    None: 258,
+}
+_AUDIO_TOKENS_PER_SEC = 32
+MIN_FPS = 0.2
+
+
+def fit_video_sampling(
+    duration_secs: float | None,
+    fps: float | None,
+    media_resolution: str | None,
+    text_tokens: int = 0,
+    budget: float = 0.85,
+) -> tuple[float | None, str | None]:
+    """Pick (fps, media_resolution) so a clip fits Gemini's input limit.
+
+    Short clips keep the variant's settings. Long ones lower fps first (down
+    to MIN_FPS), then drop to LOW resolution and lower fps again, so a long
+    session still gets a description instead of a 400 "input token count
+    exceeds the maximum". Returns fps=None only when the input was None and
+    the default (1 fps) already fits.
+    """
+    if not duration_secs or duration_secs <= 0:
+        return fps, media_resolution
+    room = GEMINI_INPUT_TOKEN_LIMIT * budget - text_tokens
+    per_sec = room / duration_secs - _AUDIO_TOKENS_PER_SEC
+
+    def best(res: str | None) -> float:
+        return per_sec / _TOKENS_PER_FRAME.get(res, 258)
+
+    want = fps if fps else 1.0
+    cap = best(media_resolution)
+    if want <= cap:
+        return fps, media_resolution
+    if cap >= MIN_FPS:
+        return round(cap, 2), media_resolution
+    cap = best("MEDIA_RESOLUTION_LOW")
+    return round(max(min(want, cap), MIN_FPS), 2), "MEDIA_RESOLUTION_LOW"
+
+
 def _strip_code_fence(text: str) -> str:
     """Remove a leading/trailing ```json ... ``` fence if Gemini added one."""
     t = text.strip()
@@ -448,6 +495,9 @@ def parse_visual_response(
         data = json.loads(_strip_code_fence(raw_text))
     except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError(f"Gemini did not return valid JSON: {exc}") from exc
+    # Gemini occasionally wraps the object in a one-element array.
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        data = data[0]
     if not isinstance(data, dict):
         raise ValueError("Gemini JSON was not an object")
 

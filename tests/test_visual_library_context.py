@@ -62,3 +62,37 @@ def test_long_lyrics_are_clipped():
     ctx = {"songs": [{"title": "Long", "lyrics": "la " * 500}]}
     block = format_library_context(ctx)
     assert len(block) < 1500 and "…" in block
+
+
+# ── long clips fit Gemini's input limit; list-wrapped JSON parses ──────────
+from visual import (  # noqa: E402
+    GEMINI_INPUT_TOKEN_LIMIT,
+    fit_video_sampling,
+    parse_visual_response,
+)
+
+
+def _tokens(dur, fps, res):
+    per_frame = {"MEDIA_RESOLUTION_LOW": 66, "MEDIA_RESOLUTION_HIGH": 280}[res]
+    return dur * (fps * per_frame + 32)
+
+
+def test_short_clip_keeps_variant_sampling():
+    assert fit_video_sampling(60, 3, "MEDIA_RESOLUTION_HIGH") == (3, "MEDIA_RESOLUTION_HIGH")
+
+
+def test_34_minute_clip_lowers_fps_under_the_limit():
+    fps, res = fit_video_sampling(2051, 3, "MEDIA_RESOLUTION_HIGH", text_tokens=8000)
+    assert res == "MEDIA_RESOLUTION_HIGH" and 0.2 <= fps < 3
+    assert _tokens(2051, fps, res) + 8000 < GEMINI_INPUT_TOKEN_LIMIT
+
+
+def test_very_long_clip_drops_to_low_resolution():
+    fps, res = fit_video_sampling(4 * 3600, 3, "MEDIA_RESOLUTION_HIGH")
+    assert res == "MEDIA_RESOLUTION_LOW"
+    assert _tokens(4 * 3600, fps, res) < GEMINI_INPUT_TOKEN_LIMIT
+
+
+def test_list_wrapped_response_is_unwrapped():
+    out = parse_visual_response('[{"summary": "x", "segments": [], "highlights": []}]', 10)
+    assert out["summary"] == "x"
