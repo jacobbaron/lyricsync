@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAllowedUser } from "@/lib/auth/access";
+import { sessionUser } from "@/lib/auth/claims";
 
 export async function updateSession(request: NextRequest) {
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -42,11 +43,10 @@ export async function updateSession(request: NextRequest) {
       },
     });
 
-    // Do not run code between createServerClient and getUser — it refreshes
-    // the session cookie and must be the first auth call.
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    // Do not run code between createServerClient and this call — it refreshes
+    // the session cookie and must be the first auth call. Verified locally
+    // (lib/auth/claims.ts), no Auth server round trip.
+    const user = await sessionUser(supabase);
 
     // Auth routes are always reachable so a blocked user can re-authenticate.
     if (isAuthRoute) {

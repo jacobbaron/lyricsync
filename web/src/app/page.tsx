@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { NewProjectForm } from "./NewProjectForm";
 import { PageHeader } from "@/components/PageHeader";
 import { Cover } from "@/components/Cover";
+import { sessionUser } from "@/lib/auth/claims";
 import {
   coverClip,
   fmtDay,
@@ -31,9 +32,7 @@ function sessionMeta(s: SessionSummary) {
 
 export default async function Home() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
 
   const [{ data: projects }, sessions] = await Promise.all([
     supabase

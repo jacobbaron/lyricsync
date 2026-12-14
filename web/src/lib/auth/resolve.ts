@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { createTokenClient } from "@/lib/supabase/token";
 import { hashApiKey, isApiKey, mintUserJwt } from "./apiKey";
+import { sessionUser } from "./claims";
 
 export interface ResolvedAuth {
   supabase: SupabaseClient;
@@ -42,9 +43,7 @@ export async function resolveAuth(
   }
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
   if (!user?.email) return null;
 
   return { supabase, ownerEmail: user.email };

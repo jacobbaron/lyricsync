@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/PageHeader";
+import { sessionUser } from "@/lib/auth/claims";
 
 const ROWS = [
   { href: "/settings/dropbox", title: "Dropbox", body: "Where your phone videos come in from." },
@@ -11,9 +12,7 @@ const ROWS = [
 
 export default async function SettingsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
 
   return (
     <main className="flex flex-col min-h-full">

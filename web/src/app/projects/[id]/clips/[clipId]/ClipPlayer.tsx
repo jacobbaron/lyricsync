@@ -65,7 +65,17 @@ const Icon = ({ d, size = 22, w = 2 }: { d: React.ReactNode; size?: number; w?: 
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
 );
 
-export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: string; startAt?: number | null }) {
+export function ClipPlayer({
+  clip,
+  back,
+  startAt = null,
+  mediaUrl = null,
+}: {
+  clip: Clip;
+  back: string;
+  startAt?: number | null;
+  mediaUrl?: string | null;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [t, setT] = useState(0);
@@ -78,7 +88,6 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
   const [tagging, setTagging] = useState(false);
   const [tap, setTap] = useState<Region | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [popped, setPopped] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -199,28 +208,46 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
   };
 
   const tagPerson = async (path: string, name: string) => {
-    if (!tap || saving) return;
-    setSaving(true);
+    if (!tap) return;
     setError(null);
     const at = Math.round((videoRef.current?.currentTime ?? t) * 100) / 100;
+    const region = tap;
+    // Show the ring and chip at once; the save runs behind it.
+    const tempId = `pending-${Date.now()}`;
+    const known = people.find((p) => p.path === path);
+    setTags((cur) => [
+      ...cur,
+      {
+        id: tempId,
+        tag_id: known?.id ?? tempId,
+        start_s: at,
+        end_s: at,
+        region,
+        status: "approved",
+        source: "human",
+        path,
+        kind: "person",
+      },
+    ]);
+    setPopped(tempId);
+    setToast(`Tagged ${name} at ${clock(at)}`);
+    stopTagging();
     try {
       const res = await fetch(`/api/clips/${clip.id}/tags`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tag: path, kind: "person", start_s: at, end_s: at, region: tap, note: "face, tagged by hand" }),
+        body: JSON.stringify({ tag: path, kind: "person", start_s: at, end_s: at, region, note: "face, tagged by hand" }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-      await Promise.all([loadTags(), loadTree()]);
+      await Promise.all([loadTags(), known ? null : loadTree()]);
       setPopped(body.clip_tag_id ?? null);
-      setToast(`Tagged ${name} at ${clock(at)}`);
-      stopTagging();
     } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(false);
+      setTags((cur) => cur.filter((x) => x.id !== tempId));
+      setToast(`Couldn't save ${name}: ${(err as Error).message}`);
     }
   };
+
 
   const v = videoRef.current;
   const box = v ? contentBox(v) : null;
@@ -238,10 +265,10 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
       <div className="animate-cover relative h-[62svh] min-h-[320px] w-full overflow-hidden bg-black">
         <video
           ref={videoRef}
-          src={`/api/clips/${clip.id}/media`}
+          src={mediaUrl ?? `/api/clips/${clip.id}/media`}
           poster={`/api/clips/${clip.id}/thumbnail`}
           playsInline
-          preload="metadata"
+          preload="auto"
           onClick={onVideoClick}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
@@ -461,7 +488,6 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
                   <button
                     key={p.id}
                     type="button"
-                    disabled={saving}
                     onClick={() => tagPerson(p.path, p.name)}
                     className="flex flex-col items-center gap-1.5 transition-transform active:scale-95 disabled:opacity-50"
                   >
@@ -500,7 +526,7 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
                   aria-label="New person's name"
                   className="min-h-11 flex-1 rounded-full bg-mist px-4 text-base outline-none focus:ring-2 focus:ring-ink"
                 />
-                <button type="submit" disabled={!newName.trim() || saving} className="btn-primary">
+                <button type="submit" disabled={!newName.trim()} className="btn-primary">
                   Tag
                 </button>
               </form>
@@ -517,10 +543,10 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
           songs={catalog}
           onClip={onClip}
           onClose={() => setAdding(false)}
-          onChanged={(msg) => {
-            setToast(msg);
+          onToast={setToast}
+          onChanged={({ newTag }) => {
             loadTags();
-            loadTree();
+            if (newTag) loadTree();
           }}
         />
       )}
