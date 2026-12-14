@@ -605,3 +605,133 @@ def format_visual_track(visual: dict) -> str:
             f"{clip.get('reason', '')}"
         )
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Queueing: when to (re)run the canonical analysis
+# ---------------------------------------------------------------------------
+#
+# A clip gets its description from the canonical visual analysis. Two things
+# used to leave clips blank for good: (1) when the Gemini project ran out of
+# prepaid credits every run failed with 402, and each new upload re-spawned a
+# run for *every* clip in the project (downloading each multi-GB clip again
+# only to fail); (2) nothing ever retried those clips once credits came back.
+# These helpers decide, from visual_analyses rows alone, when to hold off and
+# which clips a periodic sweep should retry.
+
+# Quota/billing failures that will fail for every clip until someone tops up.
+_CREDIT_ERROR_MARKERS = (
+    "prepayment credits are depleted",
+    "resource_exhausted",
+    "quota",
+)
+
+# After a credit error, don't start new runs for this long. The hourly sweep
+# then sends one probe run; if that succeeds the rest follow.
+CREDIT_PAUSE_HOURS = 3.0
+
+# A clip that fails this many times for other reasons stops being retried.
+MAX_ANALYSIS_ATTEMPTS = 3
+
+# Retry a clip's ordinary failure no sooner than this.
+RETRY_AFTER_HOURS = 1.0
+
+# A run still "analyzing" after this long died without writing back (the
+# worker's own timeout is 30 min), so it no longer blocks a retry.
+STALE_ANALYZING_HOURS = 2.0
+
+
+def is_credit_error(error: str | None) -> bool:
+    """True when an analysis error means the Gemini account is out of credit
+    or quota, not that this particular clip is bad."""
+    if not error:
+        return False
+    low = error.lower()
+    return any(m in low for m in _CREDIT_ERROR_MARKERS)
+
+
+def _hours_between(later: str, earlier: str) -> float:
+    from datetime import datetime
+
+    def parse(s: str) -> datetime:
+        s = s.replace("Z", "+00:00")
+        # Postgres can return 5- or 6-digit fractions; fromisoformat in 3.11 copes.
+        return datetime.fromisoformat(s)
+
+    return (parse(later) - parse(earlier)).total_seconds() / 3600.0
+
+
+def credit_paused(recent_rows: list[dict], now_iso: str) -> bool:
+    """Whether new runs should wait because the account is out of credit.
+
+    recent_rows: the newest finished (done/error) analysis rows across all
+    clips, any order, each {status, error, created_at}. Paused when the newest
+    of them is a credit error younger than CREDIT_PAUSE_HOURS.
+    """
+    finished = [r for r in recent_rows if r.get("status") in ("done", "error")]
+    if not finished:
+        return False
+    newest = max(finished, key=lambda r: r["created_at"])
+    if newest.get("status") != "error" or not is_credit_error(newest.get("error")):
+        return False
+    return _hours_between(now_iso, newest["created_at"]) < CREDIT_PAUSE_HOURS
+
+
+def clips_to_retry(
+    clip_ids: list[str], rows: list[dict], now_iso: str,
+) -> list[str]:
+    """Clips that still need the canonical analysis and may be retried now.
+
+    rows: every canonical analysis row for these clips, each
+    {clip_id, status, error, created_at}. A clip is skipped when it already has
+    a done or in-flight run (one stuck "analyzing" past STALE_ANALYZING_HOURS
+    doesn't count), when its last failure is too recent, or when it
+    has failed MAX_ANALYSIS_ATTEMPTS times for reasons other than credit
+    (credit failures say nothing about the clip, so they don't count).
+    """
+    by_clip: dict[str, list[dict]] = {}
+    for r in rows:
+        by_clip.setdefault(r["clip_id"], []).append(r)
+    out: list[str] = []
+    for cid in clip_ids:
+        rs = by_clip.get(cid, [])
+        if any(r.get("status") == "done" for r in rs):
+            continue
+        if any(
+            r.get("status") == "analyzing"
+            and _hours_between(now_iso, r["created_at"]) < STALE_ANALYZING_HOURS
+            for r in rs
+        ):
+            continue
+        real_failures = [
+            r for r in rs
+            if r.get("status") == "error" and not is_credit_error(r.get("error"))
+        ]
+        if len(real_failures) >= MAX_ANALYSIS_ATTEMPTS:
+            continue
+        if rs:
+            last = max(rs, key=lambda r: r["created_at"])
+            if (
+                not is_credit_error(last.get("error"))
+                and _hours_between(now_iso, last["created_at"]) < RETRY_AFTER_HOURS
+            ):
+                continue
+        out.append(cid)
+    return out
+
+
+def spawn_budget(recent_rows: list[dict], now_iso: str, limit: int) -> int:
+    """How many analysis runs to start now.
+
+    0 while credit-paused. 1 (a probe) when the newest finished run was a
+    credit error older than the pause, so a still-empty account costs one
+    failed run per sweep instead of one per clip. Otherwise `limit`.
+    """
+    if credit_paused(recent_rows, now_iso):
+        return 0
+    finished = [r for r in recent_rows if r.get("status") in ("done", "error")]
+    if finished:
+        newest = max(finished, key=lambda r: r["created_at"])
+        if newest.get("status") == "error" and is_credit_error(newest.get("error")):
+            return min(1, limit)
+    return limit
