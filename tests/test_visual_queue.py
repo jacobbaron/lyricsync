@@ -91,3 +91,11 @@ def test_postgres_timestamp_format_parses():
     rows = [{"status": "error", "error": CREDIT,
              "created_at": "2026-12-14 11:30:00.69919+00:00"}]
     assert visual.credit_paused(rows, NOW)
+
+
+def test_no_period_schedules():
+    """modal.Period restarts its timer on every deploy; main redeploys Modal
+    several times an hour on busy days, so Period jobs can go hours without
+    firing. Scheduled functions must use modal.Cron (wall-clock)."""
+    src = (_MODAL_DIR / "app.py").read_text()
+    assert "modal.Period(" not in src

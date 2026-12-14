@@ -5180,7 +5180,7 @@ def _ingest_worker(
                 print(f"[ingest] duplicate delete error: {exc}")
 
 
-@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(minutes=15))
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("*/15 * * * *"))
 def dropbox_poll() -> None:
     """Safety net for missed Dropbox webhooks: ask Vercel to sync every source."""
     import httpx
@@ -5251,7 +5251,7 @@ def _proxy_worker(clip_id: str) -> None:
             raise
 
 
-@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(hours=1))
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("47 * * * *"))
 def proxy_backfill(limit: int = 25) -> int:
     """Make proxies for clips that lack one: song-synced clips first."""
     sb = _supabase()
