@@ -404,17 +404,24 @@ def _whisper_large_v3(audio: bytes) -> dict:
     return stt.from_faster_whisper(list(segs), info.duration)
 
 
-def _transcribe_audio(audio_path: Path, label: str) -> dict:
+def _transcribe_audio(audio_path: Path, label: str, *,
+                      allow_third_party: bool = True) -> dict:
     """Transcribe an extracted 16 kHz mono mp3 → verbose_json-shaped dict.
 
     Deepgram Nova-3 first (when DEEPGRAM_API_KEY is set); on a missing key or
     any Deepgram failure, Whisper large-v3 on a Modal GPU. The engine used —
     and why the fallback ran — is recorded in the result.
+
+    allow_third_party=False (private audio, e.g. a song master with
+    songs.third_party_ok = false) skips Deepgram entirely: the audio only
+    ever reaches our own Whisper on Modal.
     """
     import stt
 
     key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
     reason = "no DEEPGRAM_API_KEY"
+    if not allow_third_party:
+        key, reason = "", "private audio (third_party_ok = false)"
     if key:
         try:
             out = stt.deepgram_transcribe(audio_path, key)
@@ -1222,8 +1229,15 @@ def _song_anchor_words(sb, r2, bucket: str, song: dict, audio_path: Path,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        data = _transcribe_audio(mp3, f"song {song['id']}")
-        key = f"projects/{song['project_id']}/songs/{song['id']}/transcript.json"
+        # Song audio is private unless songs.third_party_ok is set: masters
+        # and album references only ever go to our own Whisper on Modal.
+        data = _transcribe_audio(
+            mp3, f"song {song['id']}",
+            allow_third_party=bool(song.get("third_party_ok")),
+        )
+        owner = (f"projects/{song['project_id']}" if song.get("project_id")
+                 else f"libraries/{song.get('library_id')}")
+        key = f"{owner}/songs/{song['id']}/transcript.json"
         r2.put_object(
             Bucket=bucket, Key=key, Body=json.dumps(data).encode(),
             ContentType="application/json",
@@ -1279,8 +1293,8 @@ def _align_lyrics_worker(alignment_id: str) -> None:
         if row.get("song_id"):
             target = (
                 sb.table("songs")
-                .select("id, project_id, r2_key, transcript_r2_key, "
-                        "duration_secs, status")
+                .select("id, project_id, library_id, r2_key, transcript_r2_key, "
+                        "duration_secs, status, third_party_ok")
                 .eq("id", row["song_id"])
                 .single()
                 .execute()
