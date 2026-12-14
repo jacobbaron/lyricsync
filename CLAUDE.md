@@ -265,6 +265,16 @@ The sign-in emails (magic link + first-time confirmation) are
 `supabase/templates/*.html`; `.github/workflows/auth-email.yml` pushes them to
 the hosted project on merge.
 
+## Private song audio (masters / album references)
+
+`songs.third_party_ok` (default **false**) marks song audio that must never be
+sent to a third-party model (Deepgram, Gemini, …). Workers honour it: song
+anchor ASR calls `_transcribe_audio(..., allow_third_party=song.third_party_ok)`,
+which then skips Deepgram and uses our own Whisper on Modal
+(`tests/test_private_audio.py` guards this). Any new code that sends song audio
+anywhere outside our infra must check the flag. Master bounces live as `songs`
+rows with `kind='master'`, `catalog_song_id`, `library_id` and no project.
+
 ## Lyrics (sung audio — align known text, don't transcribe it)
 
 For music, ASR is the wrong tool: it mishears lyrics, drops lines under loud
