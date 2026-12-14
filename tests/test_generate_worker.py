@@ -48,6 +48,9 @@ def _load_app():
     modal_stub.network_file_system = MagicMock()
     # app.function decorator — just returns the function unchanged
     modal_stub.App.return_value.function = lambda **kw: (lambda f: f)
+    modal_stub.App.return_value.cls = lambda **kw: (lambda c: c)
+    modal_stub.enter = lambda **kw: (lambda f: f)
+    modal_stub.method = lambda **kw: (lambda f: f)
     sys.modules.setdefault("modal", modal_stub)
     sys.modules.setdefault("modal.mount", MagicMock())
 
