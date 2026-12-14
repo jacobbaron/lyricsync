@@ -13,10 +13,11 @@ export default async function ClipPage({
   searchParams,
 }: {
   params: Promise<{ id: string; clipId: string }>;
-  searchParams: Promise<{ from?: string }>;
+  searchParams: Promise<{ from?: string; t?: string }>;
 }) {
   const { id: projectId, clipId } = await params;
-  const { from } = await searchParams;
+  const { from, t } = await searchParams;
+  const startAt = t != null && Number.isFinite(Number(t)) && Number(t) > 0 ? Number(t) : null;
 
   const supabase = await createClient();
   const { data: clip, error } = await supabase
@@ -48,6 +49,7 @@ export default async function ClipPage({
         projectName,
       }}
       back={back}
+      startAt={startAt}
     />
   );
 }

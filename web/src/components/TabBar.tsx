@@ -21,8 +21,8 @@ export const TABS: Tab[] = [
     icon: icon(<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />),
   },
   {
-    key: "search", label: "Search", href: "/library",
-    match: (p) => p.startsWith("/library"),
+    key: "search", label: "Search", href: "/search",
+    match: (p) => p.startsWith("/search") || p.startsWith("/library"),
     icon: icon(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>),
   },
   {
