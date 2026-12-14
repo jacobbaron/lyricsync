@@ -54,7 +54,7 @@ export function StoryGenerator({ projectId, onStarted }: Props) {
         <button
           onClick={handleGenerate}
           disabled={loading}
-          className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-3 text-sm font-semibold text-white transition-colors"
+          className="w-full rounded-xl bg-accent hover:brightness-95 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-3 text-sm font-semibold text-ink transition-colors"
         >
           {loading ? "Starting…" : "Generate Story Options"}
         </button>

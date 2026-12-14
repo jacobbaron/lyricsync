@@ -11,7 +11,7 @@ export default async function LoginPage({
 
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold tracking-tight">lyricsync</h1>
+      <h1 className="font-serif text-5xl leading-none">LyricSync</h1>
 
       {sent ? (
         <p className="max-w-xs text-center text-sm text-zinc-600 dark:text-zinc-400">

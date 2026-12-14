@@ -68,13 +68,13 @@ export function ShareClips({ clips, compact = false }: { clips: ClipRef[]; compa
           type="button"
           onClick={state.phase === "ready" || state.phase === "shared" ? share : prepare}
           disabled={!n || busy}
-          className={`relative flex-1 overflow-hidden inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-default ${
-            state.phase === "ready" ? "bg-blue-600 ring-4 ring-blue-300 dark:ring-blue-800" : "bg-blue-600"
+          className={`relative flex-1 overflow-hidden inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-ink disabled:cursor-default ${
+            state.phase === "ready" ? "bg-accent ring-4 ring-accent-soft" : "bg-accent"
           } ${!n ? "opacity-40" : ""}`}
         >
           {state.phase === "preparing" && (
             <span
-              className="absolute inset-y-0 left-0 bg-blue-400/50 transition-[width]"
+              className="absolute inset-y-0 left-0 bg-white/40 transition-[width]"
               style={{ width: `${progressFrac(state) * 100}%` }}
               aria-hidden
             />

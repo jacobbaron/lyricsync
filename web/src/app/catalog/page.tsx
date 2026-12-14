@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { listCatalogSongs, type CatalogSongSummary } from "@/lib/catalog/data";
+import { PageHeader } from "@/components/PageHeader";
 
 const STATUS_STYLE: Record<string, string> = {
   idea: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
@@ -24,6 +25,7 @@ function groupByAlbum(songs: CatalogSongSummary[]) {
   );
 }
 
+
 export default async function CatalogPage() {
   const supabase = await createClient();
   const songs = await listCatalogSongs(supabase);
@@ -36,15 +38,7 @@ export default async function CatalogPage() {
 
   return (
     <main className="flex flex-col min-h-full">
-      <header className="flex items-center gap-3 px-4 py-4 border-b border-zinc-200 dark:border-zinc-800">
-        <Link href="/" className="text-zinc-500 dark:text-zinc-400 text-sm" aria-label="Back">
-          ←
-        </Link>
-        <h1 className="text-base font-semibold truncate">Songs</h1>
-        {library?.name && (
-          <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{library.name}</span>
-        )}
-      </header>
+      <PageHeader title="Songs" subtitle={library?.name ?? undefined} />
 
       <div className="flex flex-col gap-8 px-4 py-6 max-w-lg mx-auto w-full">
         {songs.length === 0 && (

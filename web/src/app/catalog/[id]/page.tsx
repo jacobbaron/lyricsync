@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getCatalogSong } from "@/lib/catalog/data";
 import type { LyricLine } from "@/lib/catalog/lyrics";
 import { presignDownload } from "@/lib/r2/client";
+import { PageHeader } from "@/components/PageHeader";
 
 const SINGER_STYLE: Record<string, string> = {
   syd: "text-pink-600 dark:text-pink-400",
@@ -34,6 +35,7 @@ function fmtDur(s: number | null) {
   return `${m}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 }
 
+
 export default async function CatalogSongPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
@@ -50,12 +52,7 @@ export default async function CatalogSongPage({ params }: { params: Promise<{ id
 
   return (
     <main className="flex flex-col min-h-full">
-      <header className="flex items-center gap-3 px-4 py-4 border-b border-zinc-200 dark:border-zinc-800">
-        <Link href="/catalog" className="text-zinc-500 dark:text-zinc-400 text-sm" aria-label="Back">
-          ←
-        </Link>
-        <h1 className="text-base font-semibold truncate">{song.title}</h1>
-      </header>
+      <PageHeader back="/catalog" title={song.title} />
 
       <div className="flex flex-col gap-6 px-4 py-6 max-w-lg mx-auto w-full">
         <div className="text-xs text-zinc-500 dark:text-zinc-400 flex flex-wrap gap-x-3 gap-y-1">

@@ -123,7 +123,7 @@ export function ClipAudioViz({
         <button
           onClick={runAnalysis}
           disabled={analyzing}
-          className="self-start rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          className="self-start rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-ink disabled:opacity-50"
         >
           {analyzing ? "Analyzing… (this can take ~30s)" : "Analyze audio"}
         </button>
@@ -534,7 +534,7 @@ function Viz({
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button
           onClick={togglePlay}
-          className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white"
+          className="rounded-lg bg-accent px-3 py-1.5 font-semibold text-ink"
         >
           {playing ? "❚❚ Pause" : "▶ Play"}
         </button>

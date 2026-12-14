@@ -49,9 +49,9 @@ export function NewProjectForm() {
     return (
       <button
         onClick={handleOpen}
-        className="w-full rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white dark:bg-white dark:text-zinc-900"
+        className="btn-ink w-full"
       >
-        + New Project
+        + New project
       </button>
     );
   }
@@ -65,7 +65,7 @@ export function NewProjectForm() {
         value={name}
         onChange={(e) => setName(e.target.value)}
         maxLength={200}
-        className="w-full rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:focus:border-zinc-500"
+        className="w-full rounded-full bg-mist px-5 py-3 text-base outline-none focus:ring-2 focus:ring-ink"
       />
       {error && <p className="text-xs text-red-500">{error}</p>}
       <div className="flex gap-2">
@@ -73,14 +73,14 @@ export function NewProjectForm() {
           type="button"
           onClick={handleCancel}
           disabled={isPending}
-          className="flex-1 rounded-xl border border-zinc-200 py-3 text-sm dark:border-zinc-700"
+          className="flex-1 min-h-11 rounded-full border border-line py-3 text-sm font-medium"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={isPending || !name.trim()}
-          className="flex-1 rounded-xl bg-zinc-900 py-3 text-sm font-medium text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
+          className="btn-primary flex-1"
         >
           {isPending ? "Creating…" : "Create"}
         </button>

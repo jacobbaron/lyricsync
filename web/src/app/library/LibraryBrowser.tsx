@@ -403,7 +403,7 @@ export function LibraryBrowser() {
         {selecting && (
           <span
             className={`absolute top-2 left-2 flex h-7 w-7 items-center justify-center rounded-full border-2 text-sm font-bold ${
-              pickedIds.has(c.id) ? "border-blue-600 bg-blue-600 text-white" : "border-white bg-black/30 text-transparent"
+              pickedIds.has(c.id) ? "border-accent bg-accent text-ink" : "border-white bg-black/30 text-transparent"
             }`}
             aria-hidden
           >
@@ -546,7 +546,7 @@ export function LibraryBrowser() {
             onClick={() => (selecting ? endSelect() : setSelecting(true))}
             className={`ml-auto rounded-full px-3 py-1 text-xs font-medium ${
               selecting
-                ? "bg-blue-600 text-white"
+                ? "bg-accent text-ink"
                 : "border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200"
             }`}
           >
