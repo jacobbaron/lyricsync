@@ -68,10 +68,37 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
   const [songT, setSongT] = useState(take?.songIn ?? 0);
   const [phoneAudio, setPhoneAudio] = useState(false);
   const [ready, setReady] = useState(false);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
 
   const audioRef = useRef<HTMLAudioElement>(null);
   const videos = useRef(new Map<string, HTMLVideoElement>());
   const lastSeek = useRef(new Map<string, number>());
+  // How late the master is actually heard (speaker / Bluetooth buffering).
+  // Video shows instantly, so without this every angle looks early on
+  // AirPods. Measured by the browser where it can (outputLatency).
+  const latency = useRef(0);
+  const audioCtx = useRef<AudioContext | null>(null);
+  // A by-ear correction on top (ms, + = picture later), kept on this device.
+  const [nudgeMs, setNudgeMs] = useState(0);
+  const nudge = useRef(0);
+  nudge.current = nudgeMs / 1000;
+  useEffect(() => {
+    const v = Number(localStorage.getItem("ls-multicam-nudge-ms"));
+    if (isFinite(v) && v !== 0) setNudgeMs(v);
+  }, []);
+  const changeNudge = (d: number) =>
+    setNudgeMs((n) => {
+      const v = Math.max(-500, Math.min(500, n + d));
+      localStorage.setItem("ls-multicam-nudge-ms", String(v));
+      return v;
+    });
   const state = useRef({ angles, mode, activeId, playing, phoneAudio });
   state.current = { angles, mode, activeId, playing, phoneAudio };
 
@@ -99,8 +126,9 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
       raf = requestAnimationFrame(tick);
       const audio = audioRef.current;
       if (!audio) return;
-      const st = audio.currentTime;
       const s = state.current;
+      // When playing, picture follows what's being heard, not what's decoded.
+      const st = audio.currentTime - (s.playing && !s.phoneAudio ? latency.current + nudge.current : 0);
       if (now - lastUi > 100) {
         lastUi = now;
         setSongT(st);
@@ -188,10 +216,45 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
     const a = audioRef.current;
     if (!a) return;
     if (a.paused) {
+      measureLatency();
       if (take && (a.currentTime < take.songIn || a.currentTime >= take.songOut - 0.2)) a.currentTime = take.songIn;
       a.play().catch(() => {});
     } else a.pause();
   }, [take]);
+
+  function measureLatency() {
+    try {
+      if (!audioCtx.current) {
+        const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return;
+        audioCtx.current = new Ctx();
+      }
+      const ctx = audioCtx.current;
+      void ctx.resume();
+      const read = () => {
+        const l = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+        if (isFinite(l) && l >= 0 && l < 0.6) latency.current = l;
+      };
+      read();
+      setTimeout(read, 500);
+    } catch {
+      /* no Web Audio: assume no extra delay */
+    }
+  }
+
+  // Re-read the delay now and then (headphones can change mid-song).
+  useEffect(() => {
+    const h = setInterval(() => {
+      const ctx = audioCtx.current;
+      if (!ctx) return;
+      const l = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+      if (isFinite(l) && l >= 0 && l < 0.6) latency.current = l;
+    }, 3000);
+    return () => {
+      clearInterval(h);
+      void audioCtx.current?.close();
+    };
+  }, []);
 
   const seek = (t: number) => {
     const a = audioRef.current;
@@ -227,8 +290,9 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
   const liveCount = angles.filter((a) => isLive(a, songT)).length;
   // Grid fills the same stage box: 2 → side by side, 3 → a row of three
   // (portrait phone footage), 4 → 2×2, then rows of three.
+  // On a wide screen phone footage (portrait) sits best side by side.
   const n = angles.length;
-  const cols = n <= 1 ? 1 : n === 2 || n === 4 ? 2 : 3;
+  const cols = n <= 1 ? 1 : wide ? Math.min(n, 4) : n === 2 || n === 4 ? 2 : 3;
   const rows = Math.max(1, Math.ceil(n / cols));
 
   return (
@@ -247,7 +311,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
       />
 
       {/* Takes */}
-      <div className="flex gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
+      <div className="flex gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none] lg:flex-wrap lg:px-6">
         {song.takes.map((t) => (
           <button
             key={t.key}
@@ -262,12 +326,16 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         ))}
       </div>
 
+      {/* Wide screens: stage + transport on the left, phones on the right */}
+      <div className="lg:flex lg:items-start lg:gap-6 lg:px-6 lg:pb-6">
+      <div className="min-w-0 lg:flex-1">
       {/* Stage: one container, two layouts */}
       <div
         className={
-          mode === "one"
+          (mode === "one"
             ? "relative h-[56svh] min-h-[300px] w-full bg-black"
-            : "grid h-[56svh] min-h-[300px] w-full gap-1 bg-black p-1"
+            : "grid h-[56svh] min-h-[300px] w-full gap-1 bg-black p-1") +
+          " lg:h-[calc(100svh-190px)] lg:overflow-hidden lg:rounded-xl"
         }
         style={mode === "grid" ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` } : undefined}
         onClick={mode === "one" ? toggle : undefined}
@@ -294,7 +362,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
                 muted
                 playsInline
                 preload="auto"
-                className={`h-full w-full ${mode === "one" ? "object-contain" : "object-cover"} ${live ? "" : "opacity-25"}`}
+                className={`h-full w-full ${mode === "one" ? "object-contain" : "object-cover lg:object-contain"} ${live ? "" : "opacity-25"}`}
               />
               {mode === "grid" && (
                 <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">
@@ -325,7 +393,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
       </div>
 
       {/* Transport */}
-      <div className="flex items-center gap-3 px-4 pt-3">
+      <div className="flex items-center gap-3 px-4 pt-3 lg:px-0">
         <button
           onClick={toggle}
           aria-label={playing ? "Pause" : "Play"}
@@ -364,8 +432,11 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/60">{clock(songT)}</span>
       </div>
 
+      </div>
+
+      <aside className="lg:w-[300px] lg:shrink-0">
       {/* Phones */}
-      <div className="flex items-center justify-between px-4 pb-2 pt-5">
+      <div className="flex items-center justify-between px-4 pb-2 pt-5 lg:px-0 lg:pt-0">
         <h2 className="text-[11px] font-semibold uppercase tracking-wide text-white/50">
           Phones · {liveCount} rolling
         </h2>
@@ -384,7 +455,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
           </button>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2 px-4">
+      <div className="grid grid-cols-3 gap-2 px-4 lg:grid-cols-2 lg:px-0">
         {angles.map((a) => {
           const live = isLive(a, songT);
           const mid = (a.songIn + a.songOut) / 2 - a.offset;
@@ -417,7 +488,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-3 px-4 pb-8 pt-6 text-[12px] text-white/50">
+      <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-6 text-[12px] text-white/50 lg:px-0">
         <span className="min-w-0 truncate">Synced to {song.master.filename ?? "the master"}</span>
         <button
           onClick={() => setPhoneAudio((p) => !p)}
@@ -425,6 +496,21 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         >
           {phoneAudio ? "Hear: phone" : "Hear: master"}
         </button>
+      </div>
+      {/* By-ear fix if the picture runs ahead of or behind the sound */}
+      <div className="flex items-center justify-between gap-3 px-4 pb-10 text-[12px] text-white/50 lg:px-0">
+        <span>Picture timing</span>
+        <span className="flex items-center gap-1">
+          <button onClick={() => changeNudge(-20)} aria-label="Picture earlier"
+            className="grid h-7 w-7 place-items-center rounded-full bg-white/10 text-white/80">−</button>
+          <span className="w-16 text-center font-mono tabular-nums text-white/80">
+            {nudgeMs === 0 ? "0 ms" : `${nudgeMs > 0 ? "+" : ""}${nudgeMs} ms`}
+          </span>
+          <button onClick={() => changeNudge(20)} aria-label="Picture later"
+            className="grid h-7 w-7 place-items-center rounded-full bg-white/10 text-white/80">+</button>
+        </span>
+      </div>
+      </aside>
       </div>
     </Shell>
   );
