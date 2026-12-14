@@ -5193,3 +5193,77 @@ def dropbox_poll() -> None:
         print(f"[dropbox_poll] {r.status_code} {r.text[:500]}")
     except Exception as exc:  # noqa: BLE001
         print(f"[dropbox_poll] failed: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# Playback proxies (multicam song view)
+# ---------------------------------------------------------------------------
+# A small H.264 copy of each clip so a phone can play several angles at once
+# (docs/multicam.md). ffmpeg runs here, self-hosted: the video goes to no third
+# party. The original stays the source of truth for renders and analysis.
+
+PROXY_SHORT_SIDE = 540
+
+
+def _proxy_cmd(src: Path, out: Path) -> list[str]:
+    # Short side to 540 px whatever the orientation (ffmpeg has already applied
+    # the rotation tag when the filter runs), 8-bit 4:2:0 so every browser plays it.
+    s = PROXY_SHORT_SIDE
+    vf = f"scale='if(gt(iw,ih),-2,{s})':'if(gt(iw,ih),{s},-2)',format=yuv420p"
+    return [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+        "-profile:v", "high", "-g", "48",
+        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+        "-movflags", "+faststart",
+        str(out),
+    ]
+
+
+@app.function(image=image, secrets=secrets, timeout=3600, cpu=4.0)
+def _proxy_worker(clip_id: str) -> None:
+    sb = _supabase()
+    r2, bucket = _r2()
+    rows = sb.table("clips").select("id, project_id, r2_key, proxy_r2_key").eq("id", clip_id).limit(1).execute().data
+    if not rows or not rows[0].get("r2_key") or rows[0].get("proxy_r2_key"):
+        return
+    clip = rows[0]
+    key = f"projects/{clip['project_id']}/clips/{clip_id}/proxy.mp4"
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        try:
+            src = _download_clip(r2, bucket, clip, tmp)
+            out = tmp / "proxy.mp4"
+            subprocess.run(_proxy_cmd(src, out), check=True, capture_output=True, text=True)
+            r2.upload_file(str(out), bucket, key, ExtraArgs={"ContentType": "video/mp4"})
+            _set_clip(sb, clip_id, proxy_r2_key=key, proxy_error=None)
+            print(f"[proxy] {clip_id}: {src.stat().st_size >> 20} MB -> {out.stat().st_size >> 20} MB")
+        except subprocess.CalledProcessError as e:
+            _set_clip(sb, clip_id, proxy_error=(e.stderr or str(e))[-500:])
+            raise
+        except Exception as e:
+            _set_clip(sb, clip_id, proxy_error=str(e)[-500:])
+            raise
+
+
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(hours=1))
+def proxy_backfill(limit: int = 25) -> int:
+    """Make proxies for clips that lack one: song-synced clips first."""
+    sb = _supabase()
+    synced = {
+        r["clip_id"]
+        for r in sb.table("clip_alignments").select("clip_id").eq("status", "ready").execute().data or []
+    }
+    todo = (
+        sb.table("clips").select("id")
+        .not_.is_("r2_key", "null").is_("proxy_r2_key", "null").is_("proxy_error", "null")
+        .order("created_at", desc=True).limit(1000).execute().data or []
+    )
+    ids = sorted((r["id"] for r in todo), key=lambda i: i not in synced)[:limit]
+    for cid in ids:
+        _proxy_worker.spawn(cid)
+    print(f"[proxy] queued {len(ids)} ({sum(i in synced for i in ids)} song-synced)")
+    return len(ids)

@@ -43,7 +43,8 @@ const HIDDEN = ["/login", "/auth"];
 export function TabBar() {
   const pathname = usePathname() ?? "/";
   // The clip player is full screen; its own back button leads out.
-  const hidden = HIDDEN.some((p) => pathname.startsWith(p)) || /^\/projects\/[^/]+\/clips\/[^/]+\/?$/.test(pathname);
+  const hidden = HIDDEN.some((p) => pathname.startsWith(p)) || /^\/projects\/[^/]+\/clips\/[^/]+\/?$/.test(pathname) ||
+    /^\/catalog\/[^/]+\/angles\/?$/.test(pathname);
 
   // Reserve room under the page for the fixed bar (globals.css .has-tabbar).
   useEffect(() => {
