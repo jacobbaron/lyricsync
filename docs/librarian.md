@@ -61,7 +61,9 @@ session, and are scoped to the caller's libraries by RLS.
 | `GET/POST /api/clips/{id}/tags` | a clip's tags + songs / tag it outside a run (`as_agent`, `propose` for the librarian) |
 | `PATCH/DELETE /api/clip-tags/{id}` | approve/reject or fix a moment's range/note / reject |
 
-`kind` is one of `topic, activity, video_type, person, pet, place, brand, flag, custom`.
+`kind` is one of `topic, activity, video_type, person, pet, place, brand, flag, custom, session`.
+
+A **session** is one shoot or event (a studio day, a gig, a build day), possibly spanning days and phones. Tag every clip of a shoot with one `session` tag (e.g. `Sessions/Q Division session`, kind `session`); the app's Home shows each session as a cover card and `/sessions/<tag id>` lists its clips. Name it for the event, not the date.
 
 ## The daily run (what the agent does)
 

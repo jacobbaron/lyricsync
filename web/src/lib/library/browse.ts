@@ -14,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // Songs follow the same rule (clip_songs confirmed vs proposed).
 
 export type TagKind =
-  | "topic" | "activity" | "video_type" | "person" | "pet" | "place" | "brand" | "flag" | "custom";
+  | "topic" | "activity" | "video_type" | "person" | "pet" | "place" | "brand" | "flag" | "custom" | "session";
 
 export interface TagNode {
   id: string;
