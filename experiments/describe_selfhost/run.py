@@ -66,8 +66,8 @@ MAX_TRANSCRIPT_CHARS = 12000
 
 
 def n_frames_for(duration: float) -> int:
-    # ~1 frame per 6 s, at least 6, at most 16.
-    return max(6, min(16, round(duration / 6)))
+    # ~1 frame per 4 s, at least 8, at most 24.
+    return max(8, min(24, round(duration / 4)))
 
 
 def frame_times(duration: float) -> list[float]:
@@ -158,6 +158,14 @@ STRICT_NAMES = (
     "which in the frames, don't attach a name to a specific action.\n"
     "- Name a pet only if it is tagged on this clip or clearly matches its "
     "description above; otherwise say \"a cat\".\n"
+    "- Name a SONG only if it is confirmed for THIS clip above, or the "
+    "transcript contains its lyrics. Never guess a song from the project name "
+    "or the catalog, and don't mention songs at all otherwise.\n"
+    "- Say who plays or sings what only when the frames show it.\n"
+    "- Don't mention the library, project or tag names as such, and don't say "
+    "what is absent (\"no song\", \"not identified\").\n"
+    "- Prefer the concrete, memorable action (a gag, a mishap, a reveal) over "
+    "generic activity.\n"
 )
 
 
@@ -223,7 +231,7 @@ class _Describer:
         self.llm = LLM(
             model=self.model_id,
             max_model_len=32768,
-            limit_mm_per_prompt={"image": 16, "video": 0},
+            limit_mm_per_prompt={"image": 24, "video": 0},
             gpu_memory_utilization=0.90,
             download_dir="/hf",
         )
@@ -252,9 +260,9 @@ class Qwen8B(_Describer):
     model_id = "Qwen/Qwen3-VL-8B-Instruct"
 
 
-@app.cls(image=gpu_image, gpu="L4", volumes={"/hf": hf_cache}, timeout=3600, scaledown_window=60)
-class Qwen4B(_Describer):
-    model_id = "Qwen/Qwen3-VL-4B-Instruct"
+@app.cls(image=gpu_image, gpu="A100-80GB", volumes={"/hf": hf_cache}, timeout=3600, scaledown_window=60)
+class Qwen30B(_Describer):
+    model_id = "Qwen/Qwen3-VL-30B-A3B-Instruct"
 
 
 def _encrypt(payload: bytes, pubkey_pem: bytes) -> bytes:
@@ -281,7 +289,7 @@ def main(out: str = "results.enc"):
           [type(i).__name__ for i in items if not isinstance(i, dict)])
 
     results = {"clips": [], "models": {}}
-    for name, cls in (("qwen3-vl-8b", Qwen8B), ("qwen3-vl-4b", Qwen4B)):
+    for name, cls in (("qwen3-vl-8b", Qwen8B), ("qwen3-vl-30b-a3b", Qwen30B)):
         t0 = time.time()
         d = cls()
         outs = []
