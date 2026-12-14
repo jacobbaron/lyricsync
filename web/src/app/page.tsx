@@ -136,11 +136,11 @@ export default async function Home() {
           <h2 className="px-4 text-[17px] font-semibold">Projects</h2>
           {projects && projects.length > 0 ? (
             <ul className="grid grid-cols-2 gap-x-3 gap-y-5 px-4 sm:grid-cols-3 lg:grid-cols-5">
-              {projects.map((p) => {
+              {projects.map((p, i) => {
                 const clips = ((p.clips ?? []) as CoverClip[]).sort((a, b) => when(a).localeCompare(when(b)));
                 const { end: shot } = shotRange(clips);
                 return (
-                  <li key={p.id}>
+                  <li key={p.id} className="animate-rise" style={{ ["--i" as string]: i }}>
                     <Card
                       href={`/projects/${p.id}`}
                       clip={coverClip(clips)}
