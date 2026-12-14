@@ -2388,11 +2388,13 @@ def _queue_visual_analyses(clip_ids: list[str] | None = None) -> dict:
     return {"queued": queued, "need": len(todo), "budget": budget}
 
 
+# Cron, not Period: a Period timer restarts on every deploy, and main deploys
+# Modal several times an hour on busy days, so an hourly Period never fired.
 @app.function(image=analyze_image, secrets=secrets, timeout=300,
-              schedule=modal.Period(hours=1))
+              schedule=modal.Cron("17 * * * *"))
 def visual_backfill() -> None:
-    """Hourly: fill in descriptions for clips whose analysis never finished
-    (e.g. it failed while the Gemini account was out of credit)."""
+    """Hourly (at :17): fill in descriptions for clips whose analysis never
+    finished (e.g. it failed while the Gemini account was out of credit)."""
     _queue_visual_analyses.local(None)
 
 
@@ -5178,7 +5180,7 @@ def _ingest_worker(
                 print(f"[ingest] duplicate delete error: {exc}")
 
 
-@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(minutes=15))
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("*/15 * * * *"))
 def dropbox_poll() -> None:
     """Safety net for missed Dropbox webhooks: ask Vercel to sync every source."""
     import httpx
@@ -5249,7 +5251,7 @@ def _proxy_worker(clip_id: str) -> None:
             raise
 
 
-@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Period(hours=1))
+@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("47 * * * *"))
 def proxy_backfill(limit: int = 25) -> int:
     """Make proxies for clips that lack one: song-synced clips first."""
     sb = _supabase()
