@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cover } from "@/components/Cover";
 
 // The Search tab (mobile redesign, phase 4). One search box over everything
@@ -106,6 +106,33 @@ export function SearchView() {
   const [error, setError] = useState<string | null>(null);
   const reqId = useRef(0);
 
+  // Coming back to a search (Back from a clip) should land exactly where you
+  // were: show the last results for this URL straight away from the session
+  // cache, put the scroll back, then refresh them quietly.
+  const cacheKey = `ls-search:${sp.toString()}`;
+  useLayoutEffect(() => {
+    try {
+      const hit = sessionStorage.getItem(cacheKey);
+      if (hit) {
+        const cached = JSON.parse(hit) as { data: Result; index: Result["index"]; y: number };
+        setData(cached.data);
+        if (cached.index) setIndex(cached.index);
+        setLoading(false);
+        requestAnimationFrame(() => window.scrollTo(0, cached.y || 0));
+      }
+    } catch {}
+    const save = () => {
+      // Ignore the scroll-to-top that happens as the next page opens.
+      if (window.location.pathname !== "/search") return;
+      try {
+        const cur = JSON.parse(sessionStorage.getItem(cacheKey) ?? "null");
+        if (cur) sessionStorage.setItem(cacheKey, JSON.stringify({ ...cur, y: window.scrollY }));
+      } catch {}
+    };
+    window.addEventListener("scroll", save, { passive: true });
+    return () => window.removeEventListener("scroll", save);
+  }, [cacheKey]);
+
   useEffect(() => setText(q), [q]);
 
   const setParams = (next: Record<string, string | null>) => {
@@ -145,6 +172,15 @@ export function SearchView() {
         if (id !== reqId.current) return;
         if (d.index) setIndex(d.index);
         setData(d);
+        try {
+          const prev = JSON.parse(sessionStorage.getItem(cacheKey) ?? "null");
+          sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({ data: { ...d, index: undefined }, index: d.index ?? index, y: prev?.y ?? window.scrollY }),
+          );
+        } catch {
+          // Storage full: skip caching; the page still works.
+        }
       })
       .catch((e) => id === reqId.current && setError((e as Error).message))
       .finally(() => id === reqId.current && setLoading(false));

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShareClips } from "@/app/library/ShareClips";
+import { BackButton } from "@/components/BackButton";
 import { AddTagSheet, type SongOption, type TagNode } from "./AddTagSheet";
 
 // Full-screen clip player + tap-to-tag faces (mobile redesign, phase 3).
@@ -313,13 +314,12 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
               <Icon d={<path d="M18 6 6 18M6 6l12 12" />} />
             </button>
           ) : (
-            <Link
-              href={back}
-              aria-label="Back"
+            <BackButton
+              fallback={back}
               className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur"
             >
               <Icon d={<path d="m15 18-6-6 6-6" />} />
-            </Link>
+            </BackButton>
           )}
         </div>
       </div>
