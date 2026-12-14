@@ -294,8 +294,7 @@ def build_prompt(
     """
     frames = frame_times is not None
     context_block = format_library_context(library_context)
-    if frames:
-        context_block += STRICT_NAMING_RULES
+
     if transcript_is_unreliable(library_context):
         transcript_text = None
     dur = (
@@ -428,6 +427,19 @@ def build_prompt(
 
     signals_block = format_signals_prompt(signals)
 
+    if frames:
+        summary_schema = (
+            '  "summary": "1-2 sentences, at most 40 words: who (named only '
+            'as the STRICT NAMING RULES below allow), doing what, where — '
+            'written so someone searching the library would find it",\n'
+        )
+    else:
+        summary_schema = (
+            '  "summary": "one or two sentences: who (by name when known), doing '
+            'what, where, and which song if any — written so someone searching '
+            'the library would find it",\n'
+        )
+
     return (
         f"{intro}"
         f"{context_block}"
@@ -435,9 +447,7 @@ def build_prompt(
         f"{signals_block}\n\n"
         "Return ONLY a JSON object (no markdown, no code fences) with this shape:\n"
         "{\n"
-        '  "summary": "one or two sentences: who (by name when known), doing '
-        'what, where, and which song if any — written so someone searching '
-        'the library would find it",\n'
+        f"{summary_schema}"
         '  "segments": [\n'
         '    {"start": <seconds>, "end": <seconds>, '
         '"shot": "wide|medium|close|other", "description": "what is visible"}\n'
@@ -457,6 +467,7 @@ def build_prompt(
         f"{suggested_rule}"
         f"{describe_rule}"
         "- If nothing notable happens, return an empty highlights array."
+        + (STRICT_NAMING_RULES if frames else "")
     )
 
 
