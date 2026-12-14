@@ -64,7 +64,7 @@ const Icon = ({ d, size = 22, w = 2 }: { d: React.ReactNode; size?: number; w?: 
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
 );
 
-export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
+export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: string; startAt?: number | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [t, setT] = useState(0);
@@ -247,6 +247,11 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
           onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
           onLoadedMetadata={(e) => {
             if (isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration);
+            // Opened from a search hit: start at the moment that matched.
+            if (startAt != null && e.currentTarget.currentTime === 0) {
+              e.currentTarget.currentTime = startAt;
+              setT(startAt);
+            }
             setLayout((n) => n + 1);
           }}
           className={`h-full w-full object-contain ${tagging ? "cursor-crosshair" : "cursor-pointer"}`}
@@ -394,7 +399,7 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
             {sortedWhole.map((x) => (
               <li key={x.id}>
                 <Link
-                  href={`/library?tag=${x.tag_id}`}
+                  href={`/search?tag=${x.tag_id}`}
                   className={`inline-flex h-8 items-center rounded-full px-3 text-[13px] font-medium ${
                     x.kind === "session" ? "bg-accent text-ink" : "bg-white/10"
                   }`}
