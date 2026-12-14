@@ -13,7 +13,7 @@ on:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,7 +21,7 @@ jobs:
           python-version: "3.11"
       - run: pip install modal cryptography
       - name: Run eval
-        run: modal run experiments/describe_selfhost/run.py --out results.enc
+        run: modal run experiments/describe_selfhost/omni.py --out results.enc
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
