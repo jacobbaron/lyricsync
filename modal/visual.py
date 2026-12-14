@@ -212,12 +212,51 @@ def format_library_context(ctx: dict | None) -> str:
     )
 
 
+# Stricter naming for the self-hosted frames describer: it sees stills, not
+# the moving picture, so it must never infer who someone is from the roster.
+STRICT_NAMING_RULES = (
+    "\n\nSTRICT NAMING RULES (these override anything above):\n"
+    "- Name a PERSON only if this clip's confirmed tags list that person, or "
+    "the transcript shows someone addressing them by name. Otherwise say "
+    "\"a person\", \"a guitarist\", \"a drummer\", etc. Never infer a name from "
+    "the library's roster, the setting, or the instrument.\n"
+    "- When several people are confirmed and you can't tell which one is "
+    "which in the frames, don't attach a name to a specific action.\n"
+    "- Name a pet only if it is tagged on this clip or clearly matches its "
+    "description above; otherwise say \"a cat\".\n"
+    "- Name a SONG only if it is confirmed for THIS clip above, or the "
+    "transcript contains its lyrics. Never guess a song from the project name "
+    "or the catalog, and don't mention songs at all otherwise.\n"
+    "- Say who plays or sings what only when the frames show it.\n"
+    "- Don't mention the library, project or tag names as such, and don't say "
+    "what is absent (\"no song\", \"not identified\").\n"
+    "- Prefer the concrete, memorable action (a gag, a mishap, a reveal) over "
+    "generic activity.\n"
+)
+
+# Frames describer sampling: ~1 frame every FRAME_EVERY_SECS, clamped.
+FRAME_EVERY_SECS = 4.0
+MIN_FRAMES = 8
+MAX_FRAMES = 24
+
+
+def frame_sample_times(duration_secs: float | None) -> list[float]:
+    """Evenly spaced frame times (clip seconds, frame centres) for the
+    self-hosted describer: one every ~4 s, at least 8, at most 24."""
+    d = float(duration_secs or 0)
+    if d <= 0:
+        return [0.0]
+    n = max(MIN_FRAMES, min(MAX_FRAMES, round(d / FRAME_EVERY_SECS)))
+    return [round(d * (i + 0.5) / n, 2) for i in range(n)]
+
+
 def build_prompt(
     duration_secs: float | None,
     strategy: str = "default",
     transcript_text: str | None = None,
     signals: dict | None = None,
     library_context: dict | None = None,
+    frame_times: list[float] | None = None,
 ) -> str:
     """Build the Gemini instruction asking for timestamped visual JSON.
 
@@ -247,8 +286,16 @@ def build_prompt(
     tags, this clip's confirmed tags) — see format_library_context. Lets the
     summary name things instead of describing strangers. When the clip is
     flagged "No real speech", the transcript is withheld entirely.
+
+    frame_times: set for the self-hosted describer, which sees still frames
+    (sent before this text, each labelled with its time) instead of the video
+    and no audio. Switches the wording to frames, drops the audio-only fields
+    (expression/tone) and adds STRICT_NAMING_RULES.
     """
+    frames = frame_times is not None
     context_block = format_library_context(library_context)
+    if frames:
+        context_block += STRICT_NAMING_RULES
     if transcript_is_unreliable(library_context):
         transcript_text = None
     dur = (
@@ -272,11 +319,19 @@ def build_prompt(
         )
 
     editorial = strategy in ("editorial", "unified")
-    audio = strategy in ("audio_aware", "transcript", "unified")
+    audio = strategy in ("audio_aware", "transcript", "unified") and not frames
     with_transcript = strategy in ("transcript", "unified")
 
     # Intro framing differs by whether we want a pure-visual or audio+visual read.
-    if audio:
+    if frames:
+        intro = (
+            "You are a video editor's assistant. Above are "
+            f"{len(frame_times)} still frames sampled evenly from one "
+            "unedited phone clip, each labelled with its time in seconds. "
+            "Work out what happens across the clip from the frames and the "
+            f"transcript. {dur}"
+        )
+    elif audio:
         intro = (
             "You are a video editor's assistant. Watch this single, unedited "
             "video clip using BOTH its audio and its visuals. Describe what is "
@@ -293,7 +348,16 @@ def build_prompt(
     # When the transcript is supplied, give it as ground truth so the model
     # doesn't have to (mis)transcribe the audio itself.
     transcript_block = ""
-    if with_transcript and transcript_text:
+    if frames and with_transcript and transcript_text:
+        transcript_block = (
+            "\n\nHere is the time-aligned transcript of what is said in this "
+            "clip (timestamps are seconds from the clip start). Use it for "
+            "what is happening and why. It is machine-generated: ignore lines "
+            "that look like transcription errors (e.g. a sign-off or repeated "
+            "phrase over silence or music) and never repeat them:\n"
+            f"{transcript_text.strip()}\n"
+        )
+    elif with_transcript and transcript_text:
         transcript_block = (
             "\n\nHere is the exact, time-aligned transcript of what is said in "
             "this clip (timestamps are seconds from the clip start). Treat it as "
@@ -343,7 +407,13 @@ def build_prompt(
         else ""
     )
 
-    if audio:
+    if frames:
+        describe_rule = (
+            "- Describe only what the frames and transcript support; you see "
+            "stills, so don't invent motion or sounds between them. Use the "
+            "frame times for timestamps.\n"
+        )
+    elif audio:
         describe_rule = (
             "- Describe what you SEE (people, framing, motion, setting) and, for "
             "highlights, give a detailed read of the facial expression and vocal "

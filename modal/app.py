@@ -1827,6 +1827,101 @@ analyze_image = (
     .add_local_file(Path(__file__).parent / "visual.py", "/root/visual.py")
 )
 
+# Self-hosted visual describer (engine "qwen"): Qwen3-VL-30B-A3B via vLLM on
+# one A100 80 GB. Weights live in a Volume so a cold start only loads them
+# (~2-3 min). max_containers=1 + a short idle window means a burst of new
+# clips queues onto one warm GPU instead of paying a cold start each; idle it
+# costs nothing. Frames go in, JSON text comes out — no video or audio leaves
+# our Modal account.
+QWEN_VL_MODEL = "Qwen/Qwen3-VL-30B-A3B-Instruct"
+QWEN_VL_GPU = "A100-80GB"
+QWEN_VL_GPU_USD_PER_SEC = 0.000747  # Modal list price, for debug cost estimates
+hf_cache = modal.Volume.from_name("lyricsync-hf-cache", create_if_missing=True)
+qwen_vl_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("vllm==0.11.0", "transformers==4.57.1", "pillow", "hf_transfer")
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "VLLM_LOGGING_LEVEL": "WARNING"})
+    # app.py imports these at module level (see "Modal image notes").
+    .add_local_file(Path(__file__).parent / "transcript.py", "/root/transcript.py")
+    .add_local_file(Path(__file__).parent / "timeline.py", "/root/timeline.py")
+)
+
+
+@app.cls(
+    image=qwen_vl_image,
+    gpu=QWEN_VL_GPU,
+    volumes={"/hf": hf_cache},
+    timeout=1800,
+    scaledown_window=120,
+    max_containers=1,
+)
+class VisualDescriber:
+    @modal.enter()
+    def load(self):
+        import time as _t
+
+        from vllm import LLM
+
+        t0 = _t.time()
+        self.llm = LLM(
+            model=QWEN_VL_MODEL,
+            max_model_len=32768,
+            limit_mm_per_prompt={"image": 32, "video": 0},
+            gpu_memory_utilization=0.90,
+            download_dir="/hf",
+        )
+        self.load_secs = round(_t.time() - t0, 1)
+        self.cold = True
+
+    @modal.method()
+    def describe(self, frames: list[dict], prompt: str, max_tokens: int = 4096) -> dict:
+        """frames: [{t, jpeg}] in clip order. Returns the model's raw text
+        plus token counts and timing."""
+        import base64
+        import time as _t
+
+        from vllm import SamplingParams
+
+        content: list[dict] = []
+        for f in frames:
+            content.append({"type": "text", "text": f"Frame at {float(f['t']):.1f}s:"})
+            b64 = base64.b64encode(f["jpeg"]).decode()
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+        content.append({"type": "text", "text": prompt})
+        t0 = _t.time()
+        out = self.llm.chat(
+            [{"role": "user", "content": content}],
+            SamplingParams(temperature=0.3, max_tokens=max_tokens),
+        )
+        o = out[0]
+        cold, self.cold = self.cold, False
+        return {
+            "text": o.outputs[0].text,
+            "infer_secs": round(_t.time() - t0, 2),
+            "prompt_tokens": len(o.prompt_token_ids or []),
+            "output_tokens": len(o.outputs[0].token_ids or []),
+            "load_secs": self.load_secs if cold else 0.0,
+        }
+
+
+def _extract_keyframes(video_path: Path, times: list[float], tmp: Path) -> list[dict]:
+    """JPEG keyframes (long edge 768 px) at `times`, for the frames describer.
+    A time past the last decodable frame is skipped."""
+    out: list[dict] = []
+    for i, t in enumerate(times):
+        fp = tmp / f"kf_{i:03d}.jpg"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(t, 0):.3f}", "-i", str(video_path),
+             "-frames:v", "1", "-vf",
+             "scale='if(gt(iw,ih),768,-2)':'if(gt(iw,ih),-2,768)'",
+             "-q:v", "4", str(fp)],
+            capture_output=True,
+        )
+        if fp.exists() and fp.stat().st_size > 0:
+            out.append({"t": float(t), "jpeg": fp.read_bytes()})
+    return out
+
+
 # Variant registry — each is one "approach" to try. `media_resolution` is
 # applied best-effort (older SDKs ignore it). Add rows here to trial more.
 # Each variant keys:
@@ -1854,6 +1949,10 @@ VISUAL_VARIANTS: dict[str, dict] = {
     # exists (audio_aware behaviour). No deterministic-signal grounding.
     # On completion, stores summary to clips.visual_description.
     "v2": {
+        # engine: "qwen" = self-hosted Qwen3-VL on a Modal GPU from keyframes +
+        # transcript (default since 2026-12-14: ~150x cheaper, private, never
+        # guesses names); "gemini" = Gemini watching the whole video + audio.
+        "engine": "qwen",
         "model": "gemini-3.5-flash",
         "strategy": "unified",
         "media_resolution": "MEDIA_RESOLUTION_HIGH",
@@ -2299,6 +2398,7 @@ def _analyze_worker(analysis_id: str) -> None:
     from visual import (
         build_prompt,
         fit_video_sampling,
+        frame_sample_times,
         format_visual_track,
         parse_visual_response,
     )
@@ -2330,6 +2430,8 @@ def _analyze_worker(analysis_id: str) -> None:
     variant = VISUAL_VARIANTS.get(variant_name, VISUAL_VARIANTS[DEFAULT_VISUAL_VARIANT])
     debug["variant"] = variant_name
     debug["variant_config"] = variant
+    engine = variant.get("engine", "gemini")
+    debug["engine"] = engine
 
     _set_analysis(sb, analysis_id, status="analyzing")
 
@@ -2366,7 +2468,7 @@ def _analyze_worker(analysis_id: str) -> None:
 
             # Gemini's File API caps uploads at 2 GiB; a long raw session blows
             # past that, so shrink it first when needed (otherwise upload as-is).
-            if video_path.stat().st_size > GEMINI_UPLOAD_TARGET_BYTES:
+            if engine == "gemini" and video_path.stat().st_size > GEMINI_UPLOAD_TARGET_BYTES:
                 step(
                     f"file is {video_path.stat().st_size / 1e9:.2f} GB — "
                     "transcoding under Gemini's 2 GB upload cap"
@@ -2429,89 +2531,118 @@ def _analyze_worker(analysis_id: str) -> None:
                     f"{len(library_context.get('songs') or [])} songs"
                 )
 
+            frame_times = frame_sample_times(duration) if engine == "qwen" else None
             prompt = build_prompt(
                 duration,
                 strategy=variant["strategy"],
                 transcript_text=transcript_text,
                 signals=signals,
                 library_context=library_context,
+                frame_times=frame_times,
             )
-            debug["model"] = variant["model"]
+            debug["model"] = QWEN_VL_MODEL if engine == "qwen" else variant["model"]
             debug["prompt"] = prompt
 
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-
-            # 3. Upload to the Gemini File API and wait until processed.
-            t0 = time.time()
-            step("uploading to Gemini File API")
-            gfile = client.files.upload(file=str(video_path))
-            while getattr(gfile.state, "name", str(gfile.state)) == "PROCESSING":
-                time.sleep(2)
-                gfile = client.files.get(name=gfile.name)
-            state = getattr(gfile.state, "name", str(gfile.state))
-            debug["gemini_file_name"] = gfile.name
-            debug["gemini_file_state"] = state
-            debug["upload_secs"] = round(time.time() - t0, 2)
-            if state != "ACTIVE":
-                raise RuntimeError(f"Gemini file processing ended in state {state}")
-
-            # 4. Generate. media_resolution is best-effort across SDK versions.
-            cfg_kwargs: dict = {"response_mime_type": "application/json", "temperature": 0.4}
-            # Long clips: lower fps / resolution so the request fits
-            # Gemini's 1M-token input limit (a 34-min session at fps=3 HIGH
-            # is ~1.8M tokens and failed with a 400).
-            fps, mr = fit_video_sampling(
-                duration,
-                variant.get("fps"),
-                variant.get("media_resolution"),
-                text_tokens=len(prompt) // 3,
-            )
-            if (fps, mr) != (variant.get("fps"), variant.get("media_resolution")):
-                step(f"long clip: sampling lowered to fps={fps}, {mr}")
-            debug["sampling"] = {"fps": fps, "media_resolution": mr}
-            if mr:
-                try:
-                    cfg_kwargs["media_resolution"] = getattr(types.MediaResolution, mr)
-                except Exception as mr_exc:  # noqa: BLE001
-                    step(f"media_resolution {mr} unsupported by SDK: {mr_exc}")
-
-            # Custom frame sampling (fps) rides on the video Part's
-            # video_metadata; default is 1 fps which is too coarse for fleeting
-            # expressions. Build an explicit Part referencing the uploaded file
-            # so we can attach it; fall back to the plain form if unsupported.
-            video_part: object = gfile
-            if fps:
-                try:
-                    video_part = types.Part(
-                        file_data=types.FileData(
-                            file_uri=gfile.uri, mime_type=gfile.mime_type
-                        ),
-                        video_metadata=types.VideoMetadata(fps=fps),
-                    )
-                    step(f"sampling at fps={fps}")
-                except Exception as fps_exc:  # noqa: BLE001
-                    step(f"fps={fps} unsupported by SDK: {fps_exc}")
-                    video_part = gfile
-
-            t1 = time.time()
-            step(f"generate_content model={variant['model']}")
-            resp = client.models.generate_content(
-                model=variant["model"],
-                contents=[video_part, prompt],
-                config=types.GenerateContentConfig(**cfg_kwargs),
-            )
-            debug["generate_secs"] = round(time.time() - t1, 2)
-
-            raw_text = resp.text or ""
-            debug["raw_response"] = raw_text
-
-            usage = getattr(resp, "usage_metadata", None)
-            if usage is not None:
+            gfile = None
+            if engine == "qwen":
+                # 3-4. Keyframes + transcript + library context → Qwen3-VL on
+                # our own Modal GPU (VisualDescriber). Nothing leaves Modal.
+                step(f"extracting {len(frame_times)} keyframes")
+                frames = _extract_keyframes(video_path, frame_times, tmp)
+                if not frames:
+                    raise RuntimeError("no frames could be extracted from the clip")
+                debug["frame_times"] = [f["t"] for f in frames]
+                step(f"describe on {QWEN_VL_GPU} model={QWEN_VL_MODEL}")
+                t1 = time.time()
+                res = VisualDescriber().describe.remote(frames, prompt)
+                debug["generate_secs"] = round(time.time() - t1, 2)
+                raw_text = res["text"] or ""
+                debug["raw_response"] = raw_text
+                gpu_secs = float(res["infer_secs"]) + float(res.get("load_secs") or 0)
                 debug["usage"] = {
-                    "prompt_tokens": getattr(usage, "prompt_token_count", None),
-                    "candidates_tokens": getattr(usage, "candidates_token_count", None),
-                    "total_tokens": getattr(usage, "total_token_count", None),
+                    "prompt_tokens": res["prompt_tokens"],
+                    "candidates_tokens": res["output_tokens"],
+                    "total_tokens": res["prompt_tokens"] + res["output_tokens"],
+                    "infer_secs": res["infer_secs"],
+                    "cold_start_secs": res.get("load_secs") or 0,
+                    "gpu_usd_est": round(gpu_secs * QWEN_VL_GPU_USD_PER_SEC, 5),
                 }
+                if res.get("load_secs"):
+                    step(f"GPU cold start: model loaded in {res['load_secs']} s")
+            else:
+                client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+                # 3. Upload to the Gemini File API and wait until processed.
+                t0 = time.time()
+                step("uploading to Gemini File API")
+                gfile = client.files.upload(file=str(video_path))
+                while getattr(gfile.state, "name", str(gfile.state)) == "PROCESSING":
+                    time.sleep(2)
+                    gfile = client.files.get(name=gfile.name)
+                state = getattr(gfile.state, "name", str(gfile.state))
+                debug["gemini_file_name"] = gfile.name
+                debug["gemini_file_state"] = state
+                debug["upload_secs"] = round(time.time() - t0, 2)
+                if state != "ACTIVE":
+                    raise RuntimeError(f"Gemini file processing ended in state {state}")
+
+                # 4. Generate. media_resolution is best-effort across SDK versions.
+                cfg_kwargs: dict = {"response_mime_type": "application/json", "temperature": 0.4}
+                # Long clips: lower fps / resolution so the request fits
+                # Gemini's 1M-token input limit (a 34-min session at fps=3 HIGH
+                # is ~1.8M tokens and failed with a 400).
+                fps, mr = fit_video_sampling(
+                    duration,
+                    variant.get("fps"),
+                    variant.get("media_resolution"),
+                    text_tokens=len(prompt) // 3,
+                )
+                if (fps, mr) != (variant.get("fps"), variant.get("media_resolution")):
+                    step(f"long clip: sampling lowered to fps={fps}, {mr}")
+                debug["sampling"] = {"fps": fps, "media_resolution": mr}
+                if mr:
+                    try:
+                        cfg_kwargs["media_resolution"] = getattr(types.MediaResolution, mr)
+                    except Exception as mr_exc:  # noqa: BLE001
+                        step(f"media_resolution {mr} unsupported by SDK: {mr_exc}")
+
+                # Custom frame sampling (fps) rides on the video Part's
+                # video_metadata; default is 1 fps which is too coarse for fleeting
+                # expressions. Build an explicit Part referencing the uploaded file
+                # so we can attach it; fall back to the plain form if unsupported.
+                video_part: object = gfile
+                if fps:
+                    try:
+                        video_part = types.Part(
+                            file_data=types.FileData(
+                                file_uri=gfile.uri, mime_type=gfile.mime_type
+                            ),
+                            video_metadata=types.VideoMetadata(fps=fps),
+                        )
+                        step(f"sampling at fps={fps}")
+                    except Exception as fps_exc:  # noqa: BLE001
+                        step(f"fps={fps} unsupported by SDK: {fps_exc}")
+                        video_part = gfile
+
+                t1 = time.time()
+                step(f"generate_content model={variant['model']}")
+                resp = client.models.generate_content(
+                    model=variant["model"],
+                    contents=[video_part, prompt],
+                    config=types.GenerateContentConfig(**cfg_kwargs),
+                )
+                debug["generate_secs"] = round(time.time() - t1, 2)
+
+                raw_text = resp.text or ""
+                debug["raw_response"] = raw_text
+
+                usage = getattr(resp, "usage_metadata", None)
+                if usage is not None:
+                    debug["usage"] = {
+                        "prompt_tokens": getattr(usage, "prompt_token_count", None),
+                        "candidates_tokens": getattr(usage, "candidates_token_count", None),
+                        "total_tokens": getattr(usage, "total_token_count", None),
+                    }
 
             # 5. Parse + persist
             visual = parse_visual_response(raw_text, duration)
@@ -2527,10 +2658,11 @@ def _analyze_worker(analysis_id: str) -> None:
             print(format_visual_track(visual))
 
             # Best-effort cleanup of the uploaded Gemini file.
-            try:
-                client.files.delete(name=gfile.name)
-            except Exception as del_exc:  # noqa: BLE001
-                step(f"file cleanup failed (non-fatal): {del_exc}")
+            if gfile is not None:
+                try:
+                    client.files.delete(name=gfile.name)
+                except Exception as del_exc:  # noqa: BLE001
+                    step(f"file cleanup failed (non-fatal): {del_exc}")
 
             # Persist the parsed track to R2 too, for parity with transcripts.
             result_key = (
