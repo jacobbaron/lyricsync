@@ -5251,7 +5251,7 @@ def _proxy_worker(clip_id: str) -> None:
             raise
 
 
-@app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("47 * * * *"))
+@app.function(image=image, secrets=secrets, timeout=1800, schedule=modal.Cron("47 * * * *"))
 def proxy_backfill(limit: int = 25) -> int:
     """Make proxies for clips that lack one: song-synced clips first."""
     sb = _supabase()
@@ -5260,12 +5260,29 @@ def proxy_backfill(limit: int = 25) -> int:
         for r in sb.table("clip_alignments").select("clip_id").eq("status", "ready").execute().data or []
     }
     todo = (
-        sb.table("clips").select("id")
+        sb.table("clips").select("id, duration_secs")
         .not_.is_("r2_key", "null").is_("proxy_r2_key", "null").is_("proxy_error", "null")
         .order("created_at", desc=True).limit(1000).execute().data or []
     )
-    ids = sorted((r["id"] for r in todo), key=lambda i: i not in synced)[:limit]
-    for cid in ids:
+    batch = sorted(todo, key=lambda r: r["id"] not in synced)[:limit]
+    if not batch:
+        return 0
+    # Run the shortest clip in-line first. A worker that dies before its own
+    # error handling (container start, image, quota) leaves no trace in the
+    # DB; .remote() re-raises that here, so it lands in proxy_error.
+    probe = min(batch, key=lambda r: r.get("duration_secs") or 1e9)["id"]
+    try:
+        _proxy_worker.remote(probe)
+    except Exception as e:  # noqa: BLE001
+        msg = f"worker: {type(e).__name__}: {e}"[-500:]
+        print(f"[proxy] probe {probe} failed: {msg}")
+        try:
+            _set_clip(sb, probe, proxy_error=msg)
+        except Exception:  # noqa: BLE001
+            pass
+        return 0
+    rest = [r["id"] for r in batch if r["id"] != probe]
+    for cid in rest:
         _proxy_worker.spawn(cid)
-    print(f"[proxy] queued {len(ids)} ({sum(i in synced for i in ids)} song-synced)")
-    return len(ids)
+    print(f"[proxy] probe ok, queued {len(rest)} ({sum(i in synced for i in rest)} song-synced)")
+    return len(rest) + 1
