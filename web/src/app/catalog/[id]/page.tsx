@@ -7,6 +7,7 @@ import { getCatalogSong } from "@/lib/catalog/data";
 import type { LyricLine } from "@/lib/catalog/lyrics";
 import { presignDownload } from "@/lib/r2/client";
 import { PageHeader } from "@/components/PageHeader";
+import { multicamCounts } from "@/lib/songs/multicam";
 
 const SINGER_STYLE: Record<string, string> = {
   syd: "text-pink-600 dark:text-pink-400",
@@ -48,6 +49,7 @@ export default async function CatalogSongPage({ params }: { params: Promise<{ id
       url: a.r2_key ? await presignDownload(a.r2_key).catch(() => null) : null,
     })),
   );
+  const angleCount = (await multicamCounts(supabase, id)).get(id) ?? 0;
   const hasSingers = song.lyrics?.lines.some((l) => l.singer) ?? false;
 
   return (
@@ -62,6 +64,22 @@ export default async function CatalogSongPage({ params }: { params: Promise<{ id
           {song.musical_key && <span>key {song.musical_key}</span>}
           {song.aliases.length > 0 && <span>also: {song.aliases.join(", ")}</span>}
         </div>
+
+        {angleCount > 0 && (
+          <Link
+            href={`/catalog/${id}/angles`}
+            className="flex items-center justify-between rounded-2xl bg-ink px-4 py-3.5 text-white active:scale-[0.99] transition-transform"
+          >
+            <span className="flex flex-col">
+              <span className="font-serif text-xl leading-tight">Watch all angles</span>
+              <span className="text-xs text-white/60">
+                {angleCount} phone video{angleCount === 1 ? "" : "s"} synced to the master
+              </span>
+            </span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+          </Link>
+        )}
 
         {audio.length > 0 && (
           <section className="flex flex-col gap-2">

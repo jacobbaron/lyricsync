@@ -304,6 +304,14 @@ of the same take), don't sync by hand:
    (`output_t = song_t − song_start`), adds `add_text` captions, re-renders
    (`dry_run: true` to preview the ops). See `docs/lyric_alignment.md`.
 
+## Multicam song view (every phone angle of a take, on the master)
+
+`/catalog/{song_id}/angles` plays the song's newest `kind='master'` bounce and
+every synced phone video of a take over it (`clip_alignments` spans + the
+`clip_songs.take`); tap a phone to switch, "All" for a grid. Videos play from
+540p proxies (`clips.proxy_r2_key`, Modal `proxy_backfill`, hourly). Data API:
+`GET /api/catalog/songs/{id}/angles`. See `docs/multicam.md`.
+
 ## Transcripts (match overlay copy to what's said)
 
 `GET /api/projects/[id]/transcript` → `{words:[{text, global_start/end,

@@ -1,0 +1,419 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BackButton } from "@/components/BackButton";
+import type { MulticamAngle, MulticamSong } from "@/lib/songs/multicam";
+
+// Multicam song player. The master bounce (an <audio>) is the clock; each
+// phone video is muted and kept at clip_t = song_t - offset by a small
+// drift-correcting loop (rate nudges for small drift, a seek for big jumps).
+//
+// All of a take's <video> elements stay mounted in one container, and the
+// one-angle and grid layouts are only CSS on that container, so switching
+// never reloads a video. On a switch the old angle stays on screen until the
+// new one has a frame at the right time, so there's no black flash.
+
+const SEEK_COOLDOWN_MS = 900;
+
+function clock(t: number) {
+  if (!isFinite(t) || t < 0) t = 0;
+  const m = Math.floor(t / 60);
+  return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+}
+
+function isLive(a: MulticamAngle, songT: number) {
+  const clipT = songT - a.offset;
+  return songT >= a.songIn - 0.05 && songT <= a.songOut + 0.05 && clipT >= 0 && (a.clipDuration == null || clipT < a.clipDuration);
+}
+
+export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; initialTake: string | null }) {
+  const [takeKey, setTakeKey] = useState(
+    () => song.takes.find((t) => t.key === initialTake)?.key ?? song.takes[0]?.key ?? null,
+  );
+  const take = song.takes.find((t) => t.key === takeKey) ?? null;
+  const angles = useMemo(() => take?.angles ?? [], [take]);
+
+  const [mode, setMode] = useState<"one" | "grid">("one");
+  const [activeId, setActiveId] = useState<string | null>(angles[0]?.id ?? null);
+  // The angle actually on screen: trails activeId until that video has a frame.
+  const [shownId, setShownId] = useState<string | null>(angles[0]?.id ?? null);
+  const [playing, setPlaying] = useState(false);
+  const [songT, setSongT] = useState(take?.songIn ?? 0);
+  const [phoneAudio, setPhoneAudio] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const videos = useRef(new Map<string, HTMLVideoElement>());
+  const lastSeek = useRef(new Map<string, number>());
+  const state = useRef({ angles, mode, activeId, playing, phoneAudio });
+  state.current = { angles, mode, activeId, playing, phoneAudio };
+
+  // New take: first angle, and jump to where the take starts on the bounce.
+  useEffect(() => {
+    const first = angles[0]?.id ?? null;
+    setActiveId(first);
+    setShownId(first);
+    const a = audioRef.current;
+    if (a && take && (a.currentTime < take.songIn || a.currentTime > take.songOut)) {
+      a.currentTime = take.songIn;
+      setSongT(take.songIn);
+    }
+    const url = new URL(window.location.href);
+    if (takeKey) url.searchParams.set("take", takeKey);
+    window.history.replaceState(null, "", url);
+  }, [takeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The sync loop.
+  useEffect(() => {
+    let raf = 0;
+    let lastUi = 0;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const audio = audioRef.current;
+      if (!audio) return;
+      const st = audio.currentTime;
+      const s = state.current;
+      if (now - lastUi > 100) {
+        lastUi = now;
+        setSongT(st);
+      }
+      for (const a of s.angles) {
+        const v = videos.current.get(a.id);
+        if (!v) continue;
+        const target = st - a.offset;
+        const live = isLive(a, st);
+        const wanted = s.mode === "grid" || a.id === s.activeId;
+        v.muted = !(s.phoneAudio && a.id === s.activeId && s.mode === "one");
+        if (!live || !wanted || !s.playing) {
+          if (!v.paused) v.pause();
+          // Paused or scrubbed: keep a visible angle on the right frame.
+          if (live && wanted && !v.seeking && Math.abs(v.currentTime - target) > 0.08 &&
+              now - (lastSeek.current.get(a.id) ?? 0) > 150) {
+            v.currentTime = target;
+            lastSeek.current.set(a.id, now);
+          }
+          continue;
+        }
+        if (v.paused) {
+          v.currentTime = target;
+          lastSeek.current.set(a.id, now);
+          v.play().catch(() => {});
+          continue;
+        }
+        if (v.seeking) continue;
+        const diff = v.currentTime - target;
+        if (Math.abs(diff) > 0.3) {
+          if (now - (lastSeek.current.get(a.id) ?? 0) > SEEK_COOLDOWN_MS) {
+            // Land slightly ahead: the seek itself takes a moment.
+            v.currentTime = target + 0.08;
+            lastSeek.current.set(a.id, now);
+          }
+        } else {
+          const rate = Math.abs(diff) < 0.025 ? 1 : Math.min(1.08, Math.max(0.92, 1 - diff));
+          if (Math.abs(v.playbackRate - rate) > 0.005) v.playbackRate = rate;
+        }
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // Master audio muted while listening to the phone.
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.muted = phoneAudio;
+  }, [phoneAudio]);
+
+  // Swap what's on screen once the newly picked angle has a frame.
+  useEffect(() => {
+    if (!activeId || activeId === shownId) return;
+    const v = videos.current.get(activeId);
+    if (!v) return;
+    const a = angles.find((x) => x.id === activeId);
+    const st = audioRef.current?.currentTime ?? 0;
+    if (!a || !isLive(a, st)) {
+      setShownId(activeId);
+      return;
+    }
+    let done = false;
+    const show = () => {
+      if (done || v.seeking || v.readyState < 2) return;
+      done = true;
+      setShownId(activeId);
+    };
+    v.addEventListener("seeked", show);
+    v.addEventListener("playing", show);
+    v.addEventListener("timeupdate", show);
+    const fallback = setTimeout(() => { done = true; setShownId(activeId); }, 1200);
+    return () => {
+      v.removeEventListener("seeked", show);
+      v.removeEventListener("playing", show);
+      v.removeEventListener("timeupdate", show);
+      clearTimeout(fallback);
+    };
+  }, [activeId, shownId, angles]);
+
+  const toggle = useCallback(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (a.paused) {
+      if (take && (a.currentTime < take.songIn || a.currentTime >= take.songOut - 0.2)) a.currentTime = take.songIn;
+      a.play().catch(() => {});
+    } else a.pause();
+  }, [take]);
+
+  const seek = (t: number) => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.currentTime = t;
+    setSongT(t);
+  };
+
+  const pick = (id: string) => {
+    setActiveId(id);
+    setMode("one");
+  };
+
+  if (!song.master || !song.master.url) {
+    return (
+      <Shell title={song.title} id={song.id}>
+        <Empty>No master bounce for this song yet.</Empty>
+      </Shell>
+    );
+  }
+  if (!take) {
+    return (
+      <Shell title={song.title} id={song.id}>
+        <Empty>No phone videos are synced to this song yet.</Empty>
+      </Shell>
+    );
+  }
+
+  const span = Math.max(0.1, take.songOut - take.songIn);
+  const pct = (t: number) => `${Math.min(100, Math.max(0, ((t - take.songIn) / span) * 100))}%`;
+  const active = angles.find((a) => a.id === activeId) ?? null;
+  const activeLive = active ? isLive(active, songT) : false;
+  const liveCount = angles.filter((a) => isLive(a, songT)).length;
+  const cols = angles.length <= 1 ? 1 : angles.length <= 4 ? 2 : 3;
+
+  return (
+    <Shell title={song.title} id={song.id}>
+      <audio
+        ref={audioRef}
+        src={song.master.url}
+        preload="auto"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onLoadedMetadata={(e) => {
+          setReady(true);
+          if (e.currentTarget.currentTime < take.songIn) e.currentTarget.currentTime = take.songIn;
+        }}
+      />
+
+      {/* Takes */}
+      <div className="flex gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
+        {song.takes.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTakeKey(t.key)}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] transition-colors ${
+              t.key === takeKey ? "bg-white text-black" : "bg-white/10 text-white/80"
+            }`}
+          >
+            {t.label}
+            <span className="ml-1.5 opacity-60">{t.angles.length}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Stage: one container, two layouts */}
+      <div
+        className={
+          mode === "one"
+            ? "relative h-[56svh] min-h-[300px] w-full bg-black"
+            : `grid gap-1 bg-black p-1 ${cols === 1 ? "grid-cols-1" : cols === 2 ? "grid-cols-2" : "grid-cols-3"}`
+        }
+        onClick={mode === "one" ? toggle : undefined}
+      >
+        {angles.map((a) => {
+          const live = isLive(a, songT);
+          const onScreen = mode === "grid" || a.id === shownId;
+          return (
+            <div
+              key={a.id}
+              className={
+                mode === "one"
+                  ? `absolute inset-0 transition-opacity duration-150 ${onScreen ? "opacity-100" : "pointer-events-none opacity-0"}`
+                  : `relative aspect-[3/4] overflow-hidden rounded-sm ${a.id === activeId ? "ring-2 ring-[var(--color-accent)]" : ""}`
+              }
+              onClick={mode === "grid" ? (e) => { e.stopPropagation(); pick(a.id); } : undefined}
+            >
+              <video
+                ref={(el) => {
+                  if (el) videos.current.set(a.id, el);
+                  else videos.current.delete(a.id);
+                }}
+                src={a.url ?? undefined}
+                muted
+                playsInline
+                preload="auto"
+                className={`h-full w-full ${mode === "one" ? "object-contain" : "object-cover"} ${live ? "" : "opacity-25"}`}
+              />
+              {mode === "grid" && (
+                <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">
+                  {a.phone}
+                </span>
+              )}
+              {mode === "grid" && !live && (
+                <span className="absolute inset-0 grid place-items-center text-[11px] text-white/60">not rolling</span>
+              )}
+            </div>
+          );
+        })}
+        {mode === "one" && active && !activeLive && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center text-center text-sm text-white/70">
+            <span>
+              {active.phone} isn&apos;t rolling here
+              {liveCount > 0 && <><br /><span className="text-white/45">pick another phone below</span></>}
+            </span>
+          </div>
+        )}
+        {mode === "one" && !playing && ready && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center">
+            <span className="grid h-16 w-16 place-items-center rounded-full bg-black/45 backdrop-blur">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Transport */}
+      <div className="flex items-center gap-3 px-4 pt-3">
+        <button
+          onClick={toggle}
+          aria-label={playing ? "Pause" : "Play"}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-black"
+        >
+          {playing ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+          )}
+        </button>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <input
+            type="range"
+            min={take.songIn}
+            max={take.songOut}
+            step={0.05}
+            value={Math.min(take.songOut, Math.max(take.songIn, songT))}
+            onChange={(e) => seek(Number(e.target.value))}
+            className="scrubber w-full"
+            style={{ "--p": pct(songT) } as React.CSSProperties}
+            aria-label="Position in the song"
+          />
+          {/* Where each phone is rolling during this take */}
+          <div className="relative flex flex-col gap-[3px]">
+            {angles.map((a) => (
+              <div key={a.id} className="relative h-[3px] w-full rounded bg-white/10">
+                <div
+                  className={`absolute inset-y-0 rounded ${a.id === activeId ? "bg-[var(--color-accent)]" : "bg-white/45"}`}
+                  style={{ left: pct(a.songIn), right: `calc(100% - ${pct(a.songOut)})` }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/60">{clock(songT)}</span>
+      </div>
+
+      {/* Phones */}
+      <div className="flex items-center justify-between px-4 pb-2 pt-5">
+        <h2 className="text-[11px] font-semibold uppercase tracking-wide text-white/50">
+          Phones · {liveCount} rolling
+        </h2>
+        <div className="flex gap-1 rounded-full bg-white/10 p-0.5 text-[12px]">
+          <button
+            onClick={() => setMode("one")}
+            className={`rounded-full px-3 py-1 ${mode === "one" ? "bg-white text-black" : "text-white/70"}`}
+          >
+            One
+          </button>
+          <button
+            onClick={() => setMode("grid")}
+            className={`rounded-full px-3 py-1 ${mode === "grid" ? "bg-white text-black" : "text-white/70"}`}
+          >
+            All
+          </button>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-2 px-4">
+        {angles.map((a) => {
+          const live = isLive(a, songT);
+          const mid = (a.songIn + a.songOut) / 2 - a.offset;
+          return (
+            <button
+              key={a.id}
+              onClick={() => pick(a.id)}
+              className={`flex flex-col gap-1 text-left transition-opacity ${live ? "" : "opacity-40"}`}
+            >
+              <span
+                className={`relative block aspect-[4/3] w-full overflow-hidden rounded-lg bg-white/5 ${
+                  a.id === activeId ? "ring-2 ring-[var(--color-accent)]" : ""
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/clips/${a.clipId}/thumbnail?t=${Math.max(1, Math.round(mid))}`}
+                  alt=""
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              </span>
+              <span className="truncate text-[12px] leading-tight">{a.phone}</span>
+              <span className="truncate text-[10px] leading-tight text-white/45">
+                {a.filename.replace(/\.[^.]+$/, "")}
+                {a.status === "proposed" ? " · likely" : ""}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center justify-between gap-3 px-4 pb-8 pt-6 text-[12px] text-white/50">
+        <span className="min-w-0 truncate">Synced to {song.master.filename ?? "the master"}</span>
+        <button
+          onClick={() => setPhoneAudio((p) => !p)}
+          className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white/80"
+        >
+          {phoneAudio ? "Hear: phone" : "Hear: master"}
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ title, id, children }: { title: string; id: string; children: React.ReactNode }) {
+  return (
+    <main className="dark relative flex min-h-[100svh] flex-col bg-[#0b0b0b] text-white">
+      <header className="flex items-center gap-2 px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)]">
+        <BackButton
+          fallback={`/catalog/${id}`}
+          className="grid h-10 w-10 place-items-center rounded-full text-white/80 hover:bg-white/10"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+        </BackButton>
+        <div className="min-w-0">
+          <h1 className="truncate font-serif text-[26px] leading-tight">{title}</h1>
+          <p className="text-[11px] uppercase tracking-wide text-white/45">All angles</p>
+        </div>
+      </header>
+      {children}
+    </main>
+  );
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="px-6 py-16 text-center text-sm text-white/60">{children}</p>;
+}
