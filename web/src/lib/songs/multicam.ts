@@ -195,7 +195,7 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
     t.songOut = Math.max(t.songOut, p.angle.songOut);
     if (p.zero != null) zeroOf.set(key, [...(zeroOf.get(key) ?? []), p.zero]);
   };
-  for (const p of visible.filter((x) => x.take)) add(p.take!, `Take ${p.take!.replace("_", ".")}`, p);
+  for (const p of visible.filter((x) => x.take)) add(p.take!, `Take ${p.take}`, p);
   for (const p of visible.filter((x) => !x.take)) {
     if (p.zero != null) {
       const hit = [...zeroOf.entries()].find(([, zs]) => zs.some((z) => Math.abs(z - p.zero!) < 12));
@@ -218,8 +218,10 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
 
   const sorted = [...takes.values()]
     .map((t) => ({ ...t, angles: t.angles.sort((x, y) => x.phone.localeCompare(y.phone) || x.songIn - y.songIn) }))
-    // In the order they were played (untimed ones last, by take name).
-    .sort((x, y) => (x.startsAt ?? Infinity) - (y.startsAt ?? Infinity) || x.key.localeCompare(y.key));
+    // Logic takes in take order, then the passes only known by time.
+    .sort((x, y) =>
+      Number(!x.label) - Number(!y.label) ||
+      (x.label ? x.key.localeCompare(y.key, undefined, { numeric: true }) : (x.startsAt ?? Infinity) - (y.startsAt ?? Infinity)));
 
   return {
     id: song.id,

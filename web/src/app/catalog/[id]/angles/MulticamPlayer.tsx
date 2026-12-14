@@ -21,6 +21,10 @@ function clock(t: number) {
   return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 }
 
+function firstAngle(angles: MulticamAngle[]) {
+  return [...angles].sort((a, b) => a.songIn - b.songIn)[0]?.id ?? null;
+}
+
 function takeLabel(t: MulticamTake) {
   if (t.label) return t.label;
   if (t.startsAt != null) {
@@ -46,12 +50,20 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
       null,
   );
   const take = song.takes.find((t) => t.key === takeKey) ?? null;
-  const angles = useMemo(() => take?.angles ?? [], [take]);
+  // Two phones of the same kind in one pass get numbered ("Drum phone 2").
+  const angles = useMemo(() => {
+    const seen = new Map<string, number>();
+    return (take?.angles ?? []).map((a) => {
+      const n = (seen.get(a.phone) ?? 0) + 1;
+      seen.set(a.phone, n);
+      return n > 1 ? { ...a, phone: `${a.phone} ${n}` } : a;
+    });
+  }, [take]);
 
   const [mode, setMode] = useState<"one" | "grid">("one");
-  const [activeId, setActiveId] = useState<string | null>(angles[0]?.id ?? null);
+  const [activeId, setActiveId] = useState<string | null>(() => firstAngle(angles));
   // The angle actually on screen: trails activeId until that video has a frame.
-  const [shownId, setShownId] = useState<string | null>(angles[0]?.id ?? null);
+  const [shownId, setShownId] = useState<string | null>(() => firstAngle(angles));
   const [playing, setPlaying] = useState(false);
   const [songT, setSongT] = useState(take?.songIn ?? 0);
   const [phoneAudio, setPhoneAudio] = useState(false);
@@ -63,9 +75,10 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
   const state = useRef({ angles, mode, activeId, playing, phoneAudio });
   state.current = { angles, mode, activeId, playing, phoneAudio };
 
-  // New take: first angle, and jump to where the take starts on the bounce.
+  // New take: the phone that's rolling first, and jump to where the take
+  // starts on the bounce.
   useEffect(() => {
-    const first = angles[0]?.id ?? null;
+    const first = firstAngle(angles);
     setActiveId(first);
     setShownId(first);
     const a = audioRef.current;
@@ -102,15 +115,19 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         if (!live || !wanted || !s.playing) {
           if (!v.paused) v.pause();
           // Paused or scrubbed: keep a visible angle on the right frame.
-          if (live && wanted && !v.seeking && Math.abs(v.currentTime - target) > 0.08 &&
-              now - (lastSeek.current.get(a.id) ?? 0) > 150) {
+          if (live && wanted && !v.seeking && Math.abs(v.currentTime - target) > 0.08) {
             v.currentTime = target;
-            lastSeek.current.set(a.id, now);
           }
+          // Allow an immediate start when play resumes.
+          lastSeek.current.delete(a.id);
           continue;
         }
         if (v.paused) {
-          v.currentTime = target;
+          // Start it once, then let the seek + play finish; re-issuing them
+          // every frame would restart the seek forever.
+          if (now - (lastSeek.current.get(a.id) ?? 0) < 1500) continue;
+          // Land slightly ahead: starting takes a moment.
+          v.currentTime = target + 0.1;
           lastSeek.current.set(a.id, now);
           v.play().catch(() => {});
           continue;
@@ -208,7 +225,11 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
   const active = angles.find((a) => a.id === activeId) ?? null;
   const activeLive = active ? isLive(active, songT) : false;
   const liveCount = angles.filter((a) => isLive(a, songT)).length;
-  const cols = angles.length <= 1 ? 1 : angles.length <= 4 ? 2 : 3;
+  // Grid fills the same stage box: 2 → side by side, 3 → a row of three
+  // (portrait phone footage), 4 → 2×2, then rows of three.
+  const n = angles.length;
+  const cols = n <= 1 ? 1 : n === 2 || n === 4 ? 2 : 3;
+  const rows = Math.max(1, Math.ceil(n / cols));
 
   return (
     <Shell title={song.title} id={song.id}>
@@ -246,8 +267,9 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
         className={
           mode === "one"
             ? "relative h-[56svh] min-h-[300px] w-full bg-black"
-            : `grid gap-1 bg-black p-1 ${cols === 1 ? "grid-cols-1" : cols === 2 ? "grid-cols-2" : "grid-cols-3"}`
+            : "grid h-[56svh] min-h-[300px] w-full gap-1 bg-black p-1"
         }
+        style={mode === "grid" ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` } : undefined}
         onClick={mode === "one" ? toggle : undefined}
       >
         {angles.map((a) => {
@@ -259,7 +281,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
               className={
                 mode === "one"
                   ? `absolute inset-0 transition-opacity duration-150 ${onScreen ? "opacity-100" : "pointer-events-none opacity-0"}`
-                  : `relative aspect-[3/4] overflow-hidden rounded-sm ${a.id === activeId ? "ring-2 ring-[var(--color-accent)]" : ""}`
+                  : `relative min-h-0 overflow-hidden rounded-sm ${a.id === activeId ? "ring-2 ring-inset ring-[var(--color-accent)]" : ""}`
               }
               onClick={mode === "grid" ? (e) => { e.stopPropagation(); pick(a.id); } : undefined}
             >
