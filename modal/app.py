@@ -1136,28 +1136,13 @@ def _align_worker(
 
             # 5. Auto-run the canonical visual analysis for each clip so story
             # generation has visual context by the time it runs (roadmap 1.1).
-            # Best-effort: alignment success must not depend on this.
-            for cr in clip_results:
-                try:
-                    existing = sb.table("visual_analyses").select("id").eq(
-                        "clip_id", cr["clip_id"]
-                    ).eq("variant", CANONICAL_VISUAL_VARIANT).in_(
-                        "status", ["analyzing", "done"]
-                    ).limit(1).execute()
-                    if existing.data:
-                        continue
-                    ins = sb.table("visual_analyses").insert({
-                        "clip_id": cr["clip_id"],
-                        "variant": CANONICAL_VISUAL_VARIANT,
-                        "status": "analyzing",
-                    }).execute()
-                    _analyze_worker.spawn(ins.data[0]["id"])
-                    print(f"[align] spawned visual analysis for {cr['clip_id']}")
-                except Exception as va_exc:  # noqa: BLE001
-                    print(
-                        f"[align] visual analysis spawn failed (non-fatal) "
-                        f"for {cr['clip_id']}: {va_exc}"
-                    )
+            # Best-effort: alignment success must not depend on this. The
+            # queue skips clips already analysed and holds off while the
+            # Gemini account is out of credit; visual_backfill retries later.
+            try:
+                _queue_visual_analyses.spawn([cr["clip_id"] for cr in clip_results])
+            except Exception as va_exc:  # noqa: BLE001
+                print(f"[align] visual analysis queue failed (non-fatal): {va_exc}")
 
     except Exception as exc:  # noqa: BLE001
         msg = str(exc)
@@ -2324,6 +2309,78 @@ def _load_library_context(sb, clip: dict) -> dict:
             print(f"[library-context] songs lookup failed: {exc}")
 
     return ctx
+
+# Most runs one sweep may start; the rest wait for the next hour.
+VISUAL_BACKFILL_LIMIT = 20
+
+
+@app.function(image=analyze_image, secrets=secrets, timeout=300)
+def _queue_visual_analyses(clip_ids: list[str] | None = None) -> dict:
+    """Start the canonical analysis for clips that still need it.
+
+    clip_ids=None sweeps every aligned clip with no description. Skips clips
+    already done or in flight, backs off after failures, and pauses while the
+    Gemini account is out of credit (see visual.spawn_budget), so an empty
+    account costs one failed probe per sweep rather than one per clip.
+    """
+    from datetime import datetime, timezone
+
+    from visual import clips_to_retry, spawn_budget
+
+    sb = _supabase()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if clip_ids is None:
+        res = sb.table("clips").select("id").eq("status", "aligned").is_(
+            "visual_description", "null"
+        ).order("created_at", desc=True).limit(500).execute()
+        clip_ids = [r["id"] for r in (res.data or [])]
+    if not clip_ids:
+        return {"queued": 0, "candidates": 0}
+
+    recent = sb.table("visual_analyses").select(
+        "status, error, created_at"
+    ).eq("variant", CANONICAL_VISUAL_VARIANT).in_(
+        "status", ["done", "error"]
+    ).order("created_at", desc=True).limit(5).execute().data or []
+    budget = spawn_budget(recent, now_iso, VISUAL_BACKFILL_LIMIT)
+
+    rows: list[dict] = []
+    for i in range(0, len(clip_ids), 100):
+        chunk = clip_ids[i:i + 100]
+        rows += sb.table("visual_analyses").select(
+            "clip_id, status, error, created_at"
+        ).eq("variant", CANONICAL_VISUAL_VARIANT).in_(
+            "clip_id", chunk
+        ).execute().data or []
+    todo = clips_to_retry(clip_ids, rows, now_iso)
+
+    queued = 0
+    for cid in todo[:budget]:
+        try:
+            ins = sb.table("visual_analyses").insert({
+                "clip_id": cid,
+                "variant": CANONICAL_VISUAL_VARIANT,
+                "status": "analyzing",
+            }).execute()
+            _analyze_worker.spawn(ins.data[0]["id"])
+            queued += 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"[visual-queue] spawn failed for {cid}: {exc}")
+    print(
+        f"[visual-queue] candidates={len(clip_ids)} need={len(todo)} "
+        f"budget={budget} queued={queued}"
+    )
+    return {"queued": queued, "need": len(todo), "budget": budget}
+
+
+@app.function(image=analyze_image, secrets=secrets, timeout=300,
+              schedule=modal.Period(hours=1))
+def visual_backfill() -> None:
+    """Hourly: fill in descriptions for clips whose analysis never finished
+    (e.g. it failed while the Gemini account was out of credit)."""
+    _queue_visual_analyses.local(None)
+
 
 @app.function(image=analyze_image, secrets=secrets, timeout=1800)
 def _analyze_worker(analysis_id: str) -> None:
