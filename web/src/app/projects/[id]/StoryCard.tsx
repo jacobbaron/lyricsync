@@ -371,7 +371,7 @@ export function StoryCard({ story, clips, index, onDeleted }: Props) {
           <button
             onClick={handleRender}
             disabled={submitting || deleting || !allFilled || hasErrors}
-            className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+            className="w-full rounded-xl bg-accent hover:brightness-95 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-ink transition-colors"
           >
             {submitting ? "Starting render…" : "Render this cut"}
           </button>

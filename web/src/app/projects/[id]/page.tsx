@@ -1,11 +1,12 @@
 export const dynamic = "force-dynamic";
 
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { StatusPoller, type ProjectStatus, type ClipStatus } from "./StatusPoller";
 import { StoragePanel } from "./StoragePanel";
 import { SongsPanel } from "./SongsPanel";
+
+import { PageHeader } from "@/components/PageHeader";
 
 export default async function ProjectPage({
   params,
@@ -37,16 +38,7 @@ export default async function ProjectPage({
 
   return (
     <main className="flex flex-col min-h-full">
-      <header className="flex items-center gap-3 px-4 py-4 border-b border-zinc-200 dark:border-zinc-800">
-        <Link
-          href="/"
-          className="text-zinc-500 dark:text-zinc-400 text-sm"
-          aria-label="Back"
-        >
-          ←
-        </Link>
-        <h1 className="text-base font-semibold truncate">{project.name}</h1>
-      </header>
+      <PageHeader back="/" title={project.name} />
 
       <div className="flex flex-col gap-5 px-4 py-6 max-w-lg mx-auto w-full">
         <StatusPoller

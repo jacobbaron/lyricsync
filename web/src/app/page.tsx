@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { NewProjectForm } from "./NewProjectForm";
+import { PageHeader } from "@/components/PageHeader";
 
 function statusLabel(status: string) {
   switch (status) {
@@ -26,13 +27,13 @@ function statusLabel(status: string) {
 function statusColor(status: string) {
   switch (status) {
     case "done":
-      return "text-green-600 dark:text-green-400";
+      return "text-green-700";
     case "error":
       return "text-red-500";
     case "transcribed":
-      return "text-blue-600 dark:text-blue-400";
+      return "text-ink";
     default:
-      return "text-zinc-500 dark:text-zinc-400";
+      return "text-muted";
   }
 }
 
@@ -47,72 +48,56 @@ export default async function Home() {
     .select("id, name, status, created_at")
     .order("created_at", { ascending: false });
 
+  const initial = (user?.email ?? "?").charAt(0).toUpperCase();
+
   return (
     <main className="flex flex-col min-h-full">
-      {/* Header */}
-      <header className="flex items-center justify-between px-4 py-4 border-b border-zinc-200 dark:border-zinc-800">
-        <h1 className="text-lg font-semibold tracking-tight">lyricsync</h1>
-        {user && (
-          <div className="flex items-center gap-3">
+      <PageHeader
+        eyebrow="LyricSync"
+        title="Your library"
+        actions={
+          user && (
             <Link
-              href="/library"
-              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
+              href="/settings"
+              aria-label="Settings"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-sm font-semibold text-white"
             >
-              Library
+              {initial}
             </Link>
-            <Link
-              href="/catalog"
-              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
-            >
-              Songs
-            </Link>
-            <Link
-              href="/settings/dropbox"
-              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
-            >
-              Dropbox
-            </Link>
-            <Link
-              href="/settings/keys"
-              className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline"
-            >
-              API keys
-            </Link>
-            <form action="/auth/signout" method="post">
-              <button type="submit" className="text-xs text-zinc-500 dark:text-zinc-400">
-                Sign out
-              </button>
-            </form>
-          </div>
-        )}
-      </header>
+          )
+        }
+      />
 
-      {/* Content */}
-      <div className="flex flex-col gap-4 px-4 py-6 max-w-lg mx-auto w-full">
+      <div className="flex flex-col gap-4 px-4 pt-4 pb-8 max-w-lg mx-auto w-full">
         <NewProjectForm />
 
         {projects && projects.length > 0 ? (
-          <ul className="flex flex-col gap-2">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <Link
-                  href={`/projects/${project.id}`}
-                  className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900"
-                >
-                  <span className="text-sm font-medium truncate pr-2">
-                    {project.name}
-                  </span>
-                  <span className={`shrink-0 text-xs ${statusColor(project.status)}`}>
-                    {statusLabel(project.status)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <>
+            <h2 className="pt-2 text-[17px] font-semibold">Projects</h2>
+            <ul className="flex flex-col gap-2">
+              {projects.map((project) => (
+                <li key={project.id}>
+                  <Link
+                    href={`/projects/${project.id}`}
+                    className="flex min-h-14 items-center justify-between rounded-2xl bg-mist px-4 py-3 transition-transform active:scale-[0.99]"
+                  >
+                    <span className="text-[15px] font-medium truncate pr-2">{project.name}</span>
+                    <span className={`shrink-0 text-xs ${statusColor(project.status)}`}>
+                      {statusLabel(project.status)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
         ) : (
-          <p className="text-center text-sm text-zinc-500 dark:text-zinc-400 py-8">
-            No projects yet. Create one to get started.
-          </p>
+          <div className="rounded-2xl bg-mist px-5 py-6 text-center">
+            <p className="text-[15px] font-semibold">Nothing here yet</p>
+            <p className="mt-1 text-sm text-muted">
+              Save a video to Dropbox in Apps › LyricSync and it lands here in a few minutes,
+              or start a project above.
+            </p>
+          </div>
         )}
       </div>
     </main>

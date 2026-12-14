@@ -1,26 +1,106 @@
 @import "tailwindcss";
 
+/* Phase 1 of the mobile redesign (see the "LyricSync mobile redesign plan").
+   One quiet, light frame so the footage carries the look:
+   paper / mist / line / ink neutrals and a single tangerine accent.
+
+   Dark mode is opt-in (a `.dark` ancestor), not the OS setting: the app is
+   light everywhere except places that ask for it (the clip player, later). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Fonts (next/font variables set on <html> in layout.tsx). */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Design tokens. */
+  --color-paper: #ffffff;
+  --color-mist: #f6f5f2;
+  --color-line: #ecebe8;
+  --color-ink: #111111;
+  --color-muted: #6b6b6b;
+  --color-accent: #ff5a1f;
+  --color-accent-soft: #ffe3d6;
+
+  /* Warm the zinc scale every existing page already uses, so old screens
+     pick up the new neutrals without a rewrite. 400 is darkened to stay
+     readable as text on white. */
+  --color-zinc-50: #f6f5f2;
+  --color-zinc-100: #efeeea;
+  --color-zinc-200: #ecebe8;
+  --color-zinc-300: #d9d7d2;
+  --color-zinc-400: #77756f;
+  --color-zinc-500: #6b6b6b;
+  --color-zinc-600: #55534f;
+  --color-zinc-700: #3d3c39;
+  --color-zinc-800: #262523;
+  --color-zinc-900: #111111;
+  --color-zinc-950: #0b0b0b;
+
+  /* Blue was the old "active / in progress" colour; it becomes the accent
+     family. 500 is a deep tangerine so it still reads as text on white. */
+  --color-blue-300: #ffc2a8;
+  --color-blue-400: #ff8a5c;
+  --color-blue-500: #c2410c;
+  --color-blue-600: #ff5a1f;
+  --color-blue-700: #e94e14;
+}
+
 :root {
   --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --foreground: #111111;
+  color-scheme: light;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Room for the fixed bottom tab bar on phones (TabBar.tsx). */
+@media (max-width: 767px) {
+  body.has-tabbar {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Primary action: tangerine with ink text (white fails contrast on it). */
+@utility btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 1.25rem;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  color: var(--color-ink);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  transition: transform 120ms ease, filter 120ms ease;
+  &:hover { filter: brightness(0.96); }
+  &:active { transform: scale(0.97); }
+  &:disabled { opacity: 0.45; transform: none; }
+}
+
+/* Secondary action: ink pill. */
+@utility btn-ink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 1.25rem;
+  border-radius: 9999px;
+  background: var(--color-ink);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  transition: transform 120ms ease, opacity 120ms ease;
+  &:hover { opacity: 0.9; }
+  &:active { transform: scale(0.97); }
+  &:disabled { opacity: 0.45; transform: none; }
 }

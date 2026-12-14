@@ -14,7 +14,7 @@ function MagicLinkButton() {
     <button
       type="submit"
       disabled={pending}
-      className="rounded-lg bg-black px-3 py-2 text-base font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
+      className="btn-ink"
     >
       {pending ? "Sending…" : "Send magic link"}
     </button>
@@ -27,7 +27,7 @@ function GoogleButton() {
     <button
       type="submit"
       disabled={pending}
-      className="flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-base font-medium text-zinc-900 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+      className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-base font-medium text-ink disabled:opacity-50"
     >
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
         <path
@@ -85,7 +85,7 @@ export default function LoginForm({
           autoComplete="email"
           required
           placeholder="you@example.com"
-          className="rounded-lg border border-zinc-300 px-3 py-2 text-base outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900"
+          className="min-h-11 rounded-full bg-mist px-4 py-2 text-base outline-none focus:ring-2 focus:ring-ink"
         />
         <MagicLinkButton />
       </form>

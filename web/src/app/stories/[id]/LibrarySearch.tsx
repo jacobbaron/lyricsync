@@ -153,7 +153,7 @@ function ModeToggle({
           className={[
             "px-2.5 py-1.5 font-medium transition-colors",
             mode === o.value
-              ? "bg-blue-600 text-white"
+              ? "bg-accent text-ink"
               : "bg-white dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200",
           ].join(" ")}
         >
@@ -658,7 +658,7 @@ export function LibrarySearch({ storyId }: Props) {
                         "self-center shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors",
                         isAdded
                           ? "bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-400"
-                          : "bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white",
+                          : "bg-accent hover:brightness-95 disabled:opacity-50 text-ink",
                       ].join(" ")}
                     >
                       {isAdded ? "Added ✓" : isAdding ? "Adding…" : "+ Add"}

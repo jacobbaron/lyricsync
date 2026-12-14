@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { StoryViewer } from "./StoryViewer";
 import { LibrarySearch } from "./LibrarySearch";
 import { MusicBed } from "./MusicBed";
+import { PageHeader } from "@/components/PageHeader";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -24,7 +25,7 @@ export default async function StoryPage({ params }: Props) {
 
   const { data: story } = await supabase
     .from("stories")
-    .select("id, project_id, status, error_message, render_r2_key, created_at, music_json, render_epoch")
+    .select("id, project_id, title, status, error_message, render_r2_key, created_at, music_json, render_epoch, projects(name)")
     .eq("id", storyId)
     .maybeSingle();
 
@@ -36,21 +37,13 @@ export default async function StoryPage({ params }: Props) {
     );
   }
 
-  return (
-    <main className="min-h-screen bg-zinc-50 dark:bg-zinc-950">
-      <div className="mx-auto max-w-2xl px-4 py-10 flex flex-col gap-6">
-        <div className="flex items-center gap-3">
-          <a
-            href={`/projects/${story.project_id}`}
-            className="text-sm text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
-          >
-            ← Back to project
-          </a>
-        </div>
+  const proj = story.projects as { name: string } | { name: string }[] | null;
+  const projectName = Array.isArray(proj) ? proj[0]?.name : proj?.name;
 
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-          Cut
-        </h1>
+  return (
+    <main className="flex flex-col min-h-full">
+      <PageHeader back="/cuts" title={story.title || "Cut"} subtitle={projectName ?? undefined} />
+      <div className="mx-auto max-w-lg w-full px-4 pt-4 pb-8 flex flex-col gap-6">
 
         {/* Keyed on status + epoch so a bed/caption change (router.refresh)
             remounts the viewer into its polling state. */}
