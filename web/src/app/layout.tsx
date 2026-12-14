@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Inter, Instrument_Serif } from "next/font/google";
 import { TabBar } from "@/components/TabBar";
+import { NavTracker } from "@/components/BackButton";
+import { Suspense } from "react";
 import "./globals.css";
 
 const inter = Inter({
@@ -47,6 +49,9 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <TabBar />
+        <Suspense fallback={null}>
+          <NavTracker />
+        </Suspense>
         {children}
       </body>
     </html>
