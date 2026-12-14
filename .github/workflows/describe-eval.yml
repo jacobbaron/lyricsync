@@ -1,0 +1,32 @@
+name: Describe eval (self-hosted, offline)
+
+# Prototype comparison of self-hosted clip descriptions (experiments/describe_selfhost).
+# Runs an ephemeral `modal run` — nothing is deployed and nothing is written to the DB.
+# Results are encrypted to a key only the requester holds, since this repo is public.
+on:
+  push:
+    branches: [claude/project-thread-wzl84v]
+    paths:
+      - "experiments/describe_selfhost/**"
+      - ".github/workflows/describe-eval.yml"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install modal cryptography
+      - name: Run eval
+        run: modal run experiments/describe_selfhost/run.py --out results.enc
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: describe-eval-results
+          path: results.enc
+          retention-days: 2
