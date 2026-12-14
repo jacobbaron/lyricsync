@@ -3,10 +3,12 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/PageHeader";
+import { FailedCard, RenderingCard, SaveCutButton } from "./CutCards";
 
-// Cuts tab (mobile redesign, phase 1): every rendered or rendering cut across
-// the library, newest first, as poster cards. Unrendered LLM proposals stay on
-// their project page.
+// Cuts tab (mobile redesign, phases 1 and 5): every rendered, rendering or
+// failed cut across the library, newest first. Finished cuts are poster cards
+// with a save-to-phone button; rendering ones update live; failed ones can be
+// retried. Unrendered LLM proposals stay on their project page.
 
 type VideoItem = { kind?: string; source?: string; clip_id?: string | null; src_start?: number; src_end?: number; speed?: number };
 type Range = { source?: string; start?: number; end?: number };
@@ -18,6 +20,8 @@ type StoryRow = {
   created_at: string;
   updated_at: string | null;
   estimated_duration_secs: number | null;
+  error_message: string | null;
+  music_json: { song_id?: string | null } | null;
   ranges_json: Range[] | null;
   timeline_json: { tracks?: { kind?: string; items?: VideoItem[] }[] } | null;
   projects: { name: string; clips: { id: string; filename: string }[] } | null;
@@ -50,15 +54,20 @@ export default async function CutsPage() {
   const { data } = await supabase
     .from("stories")
     .select(
-      "id, title, status, created_at, updated_at, estimated_duration_secs, ranges_json, timeline_json, projects(name, clips(id, filename))",
+      "id, title, status, created_at, updated_at, estimated_duration_secs, error_message, music_json, ranges_json, timeline_json, projects(name, clips(id, filename))",
     )
-    .in("status", ["done", "rendering"])
+    .in("status", ["done", "rendering", "error"])
     .order("updated_at", { ascending: false, nullsFirst: false })
     .limit(60);
 
   const stories = (data ?? []) as unknown as StoryRow[];
   const rendering = stories.filter((s) => s.status === "rendering");
+  const failed = stories.filter((s) => s.status === "error");
   const done = stories.filter((s) => s.status === "done");
+  const titleOf = (s: StoryRow) => s.title || s.projects?.name || "Cut";
+  const hasCaptions = (s: StoryRow) =>
+    !!s.timeline_json?.tracks?.some((t) => t.kind === "text" && (t.items?.length ?? 0) > 0) ||
+    (s.ranges_json ?? []).some((r) => (r as { overlay?: unknown }).overlay);
 
   const cover = (s: StoryRow) => {
     const first = shots(s)[0];
@@ -72,23 +81,13 @@ export default async function CutsPage() {
       <PageHeader title="Cuts" wide />
       <div className="mx-auto w-full max-w-6xl px-4 pt-4 pb-8 flex flex-col gap-5">
         {rendering.map((s) => (
-          <Link
-            key={s.id}
-            href={`/stories/${s.id}`}
-            className="flex items-center gap-3 rounded-2xl border border-line p-3 md:max-w-md"
-          >
-            <Poster src={cover(s)} className="h-[72px] w-[54px] rounded-xl" />
-            <span className="flex min-w-0 flex-1 flex-col gap-2">
-              <span className="truncate text-[15px] font-semibold">{s.title || s.projects?.name || "Cut"}</span>
-              <span className="h-1.5 overflow-hidden rounded-full bg-mist">
-                <span className="block h-full w-1/3 animate-pulse rounded-full bg-accent" />
-              </span>
-              <span className="text-xs text-muted">Rendering</span>
-            </span>
-          </Link>
+          <RenderingCard key={s.id} storyId={s.id} title={titleOf(s)} cover={cover(s)} startedAt={s.updated_at} />
+        ))}
+        {failed.map((s) => (
+          <FailedCard key={s.id} storyId={s.id} title={titleOf(s)} cover={cover(s)} message={s.error_message} />
         ))}
 
-        {done.length === 0 && rendering.length === 0 ? (
+        {done.length === 0 && rendering.length === 0 && failed.length === 0 ? (
           <div className="rounded-2xl bg-mist px-5 py-6 text-center md:max-w-md">
             <p className="text-[15px] font-semibold">No cuts yet</p>
             <p className="mt-1 text-sm text-muted">Open a project and make one. Finished cuts show up here.</p>
@@ -98,23 +97,33 @@ export default async function CutsPage() {
             {done.map((s) => {
               const list = shots(s);
               const secs = list.reduce((a, b) => a + b.secs, 0) || s.estimated_duration_secs || 0;
-              const meta = [secs ? fmt(secs) : null, list.length ? `${list.length} shot${list.length > 1 ? "s" : ""}` : null]
+              const meta = [
+                secs ? fmt(secs) : null,
+                list.length ? `${list.length} shot${list.length > 1 ? "s" : ""}` : null,
+                s.music_json?.song_id ? "song bed" : null,
+                hasCaptions(s) ? "captions" : null,
+              ]
                 .filter(Boolean)
                 .join(" · ");
               return (
-                <li key={s.id}>
+                <li key={s.id} className="relative">
                   <Link href={`/stories/${s.id}`} className="group flex flex-col gap-2">
                     <Poster
                       src={cover(s)}
                       className="aspect-[3/4] w-full rounded-[18px] transition-transform group-active:scale-[0.98]"
                     />
                     <span className="flex flex-col">
-                      <span className="truncate text-[15px] font-semibold">{s.title || s.projects?.name || "Cut"}</span>
+                      <span className="truncate text-[15px] font-semibold">{titleOf(s)}</span>
                       <span className="truncate text-xs text-muted">
                         {[s.title ? s.projects?.name : null, meta].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                   </Link>
+                  <span className="pointer-events-none absolute inset-x-0 top-0 aspect-[3/4]">
+                    <span className="pointer-events-auto">
+                      <SaveCutButton storyId={s.id} title={titleOf(s)} />
+                    </span>
+                  </span>
                 </li>
               );
             })}
