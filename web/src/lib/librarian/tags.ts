@@ -16,6 +16,7 @@ export const TAG_KINDS = [
   "brand",
   "flag",
   "custom",
+  "session",
 ] as const;
 export type TagKind = (typeof TAG_KINDS)[number];
 
@@ -59,7 +60,7 @@ function inherit(parent: TagRow | null): TagKind {
 }
 // A new root takes the leaf's kind only when that kind names the branch.
 function rootKind(kind: TagKind | undefined): TagKind {
-  return kind && ["person", "pet", "place", "brand", "flag"].includes(kind) ? kind : "topic";
+  return kind && ["person", "pet", "place", "brand", "flag", "session"].includes(kind) ? kind : "topic";
 }
 
 export async function loadTags(supabase: SupabaseClient, libraryId: string): Promise<TagRow[]> {

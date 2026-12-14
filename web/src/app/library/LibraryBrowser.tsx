@@ -28,6 +28,7 @@ interface ApiResponse extends BrowseResult {
 
 // Sidebar section order. Songs and projects are slotted in by key.
 const SECTIONS: { key: string; label: string; kinds?: TagKind[] }[] = [
+  { key: "session", label: "Sessions", kinds: ["session"] },
   { key: "people", label: "People & pets", kinds: ["person", "pet"] },
   { key: "songs", label: "Songs" },
   { key: "brand", label: "Brands", kinds: ["brand"] },
@@ -48,6 +49,7 @@ const KIND_CHIP: Record<string, string> = {
   place: "bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200",
   flag: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
   song: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200",
+  session: "bg-accent-soft text-ink",
   project: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
   default: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
 };

@@ -5,8 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { StatusPoller, type ProjectStatus, type ClipStatus } from "./StatusPoller";
 import { StoragePanel } from "./StoragePanel";
 import { SongsPanel } from "./SongsPanel";
-
 import { PageHeader } from "@/components/PageHeader";
+import { CoverHeader } from "@/components/CoverHeader";
+import { coverClip, fmtDay, fmtDuration, shotRange, totalSecs } from "@/lib/library/sessions";
 
 export default async function ProjectPage({
   params,
@@ -18,7 +19,7 @@ export default async function ProjectPage({
   const supabase = await createClient();
   const { data: project, error } = await supabase
     .from("projects")
-    .select("id, name, status, error_message, created_at, clips(id, filename, status, error_message, duration_secs)")
+    .select("id, name, status, error_message, created_at, clips(id, project_id, filename, status, error_message, duration_secs, recorded_at, created_at)")
     .eq("id", projectId)
     .maybeSingle();
 
@@ -33,12 +34,33 @@ export default async function ProjectPage({
     filename: string;
     status: string;
     error_message?: string | null;
-    duration_secs?: number | null;
+    duration_secs: number | null;
+    project_id: string;
+    recorded_at: string | null;
+    created_at: string;
   }>;
+  const cover = coverClip(clips.filter((c) => c.status !== "error"));
+  const meta = [
+    fmtDay(shotRange(clips).start, { weekday: "short", month: "short", day: "numeric" }),
+    `${clips.length} clip${clips.length === 1 ? "" : "s"}`,
+    clips.length ? fmtDuration(totalSecs(clips)) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <main className="flex flex-col min-h-full">
-      <PageHeader back="/" title={project.name} />
+      {cover ? (
+        <>
+          <CoverHeader clipId={cover.id} back="/" />
+          <div className="mx-auto w-full max-w-lg px-4 pt-5">
+            <h1 className="font-serif text-[38px] leading-[1.02] tracking-[-0.01em] break-words">{project.name}</h1>
+            <p className="mt-1 text-sm text-muted">{meta}</p>
+          </div>
+        </>
+      ) : (
+        <PageHeader back="/" title={project.name} subtitle={meta} />
+      )}
 
       <div className="flex flex-col gap-5 px-4 py-6 max-w-lg mx-auto w-full">
         <StatusPoller
