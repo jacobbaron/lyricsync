@@ -40,7 +40,10 @@ export type MulticamAngle = {
 
 export type MulticamTake = {
   key: string;
-  label: string;
+  /** "Take 03.09" when the Logic take is known; else null (shown by time). */
+  label: string | null;
+  /** Wall-clock ms when the bounce's 0:00 fell during this pass, if known. */
+  startsAt: number | null;
   songIn: number;
   songOut: number;
   angles: MulticamAngle[];
@@ -65,6 +68,19 @@ export function phoneLabel(filename: string): string {
     return `Phone ${m[1]}`;
   }
   return filename.replace(/\.[^.]+$/, "");
+}
+
+/** When the clip started recording (epoch seconds). Pixel filenames carry the
+ *  UTC start (PXL_YYYYMMDD_HHMMSSmmm); their recorded_at can be the end. */
+export function clipStartEpoch(filename: string, recordedAt: string | null): number | null {
+  const m = /^PXL_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(\d{3})/.exec(filename);
+  if (m) {
+    const [y, mo, d, h, mi, se, ms] = m.slice(1).map(Number);
+    return Date.UTC(y, mo - 1, d, h, mi, se, ms) / 1000;
+  }
+  if (!recordedAt) return null;
+  const t = Date.parse(recordedAt);
+  return isFinite(t) ? t / 1000 : null;
 }
 
 type Row = Record<string, unknown>;
@@ -104,9 +120,10 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
     linksByClip.set(k, [...(linksByClip.get(k) ?? []), l]);
   }
 
-  const takes = new Map<string, MulticamTake>();
-  const signs: Promise<void>[] = [];
-
+  // 1) One angle per (clip, offset): overlapping spans of the same clip at
+  //    the same offset are the same footage, so merge them.
+  type Pending = { angle: MulticamAngle; take: string | null; zero: number | null; r2: string };
+  const pending: Pending[] = [];
   for (const a of (aligns ?? []) as Row[]) {
     const clip = one(a.clips as Row | Row[] | null);
     if (!clip || !clip.r2_key) continue;
@@ -123,52 +140,86 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
       if (d < best) { best = d; link = l; }
     }
     if (link && best > 5 && cands.length > 1) link = null;
-    if (link?.status === "rejected") continue;
 
-    const takeKey = (link?.take as string | undefined) ?? "unknown";
-    const filename = String(clip.filename ?? "");
-    const angle: MulticamAngle = {
-      id: String(a.id),
-      clipId: String(a.clip_id),
-      projectId: (clip.project_id as string | null) ?? null,
-      filename,
-      phone: phoneLabel(filename),
-      songIn: fs + offset,
-      songOut: fe + offset,
-      offset,
-      clipDuration: num(clip.duration_secs),
-      confidence: num(a.confidence),
-      method: (a.method as string | null) ?? null,
-      status: (link?.status as string | undefined) ?? "confirmed",
-      url: null,
-      isProxy: Boolean(clip.proxy_r2_key),
-    };
-    const key = String(clip.proxy_r2_key ?? clip.r2_key);
-    signs.push(presignDownload(key, 3 * 3600).then((u) => { angle.url = u; }, () => {}));
-
-    let t = takes.get(takeKey);
-    if (!t) {
-      t = {
-        key: takeKey,
-        label: takeKey === "unknown" ? "Other" : `Take ${takeKey.replace("_", ".")}`,
-        songIn: angle.songIn,
-        songOut: angle.songOut,
-        angles: [],
-      };
-      takes.set(takeKey, t);
+    const prev = pending.find((p) => p.angle.clipId === String(a.clip_id) && Math.abs(p.angle.offset - offset) < 0.05);
+    if (prev) {
+      prev.angle.songIn = Math.min(prev.angle.songIn, fs + offset);
+      prev.angle.songOut = Math.max(prev.angle.songOut, fe + offset);
+      prev.take ??= (link?.take as string | null | undefined) ?? null;
+      continue;
     }
-    t.angles.push(angle);
-    t.songIn = Math.min(t.songIn, angle.songIn);
-    t.songOut = Math.max(t.songOut, angle.songOut);
+    const filename = String(clip.filename ?? "");
+    const start = clipStartEpoch(filename, clip.recorded_at as string | null);
+    pending.push({
+      angle: {
+        id: String(a.id),
+        clipId: String(a.clip_id),
+        projectId: (clip.project_id as string | null) ?? null,
+        filename,
+        phone: phoneLabel(filename),
+        songIn: fs + offset,
+        songOut: fe + offset,
+        offset,
+        clipDuration: num(clip.duration_secs),
+        confidence: num(a.confidence),
+        method: (a.method as string | null) ?? null,
+        status: (link?.status as string | undefined) ?? "confirmed",
+        url: null,
+        isProxy: Boolean(clip.proxy_r2_key),
+      },
+      take: (link?.take as string | null | undefined) ?? null,
+      // Wall-clock time the bounce's 0:00 fell at during this pass.
+      zero: start == null ? null : start - offset,
+      r2: String(clip.proxy_r2_key ?? clip.r2_key),
+    });
+  }
+  // A clip with a rejected link is hidden.
+  const visible = pending.filter((p) => {
+    const ls = linksByClip.get(p.angle.clipId) ?? [];
+    return !(ls.length > 0 && ls.every((l) => l.status === "rejected"));
+  });
+
+  // 2) Group into takes: the Logic take when song ID recorded it; otherwise
+  //    passes whose bounce 0:00 fell at the same wall-clock moment (all phones
+  //    filmed the same pass), within 12 s of phone clock skew.
+  const takes = new Map<string, MulticamTake>();
+  const zeroOf = new Map<string, number[]>();
+  const add = (key: string, label: string | null, p: Pending) => {
+    let t = takes.get(key);
+    if (!t) {
+      t = { key, label, startsAt: null, songIn: p.angle.songIn, songOut: p.angle.songOut, angles: [] };
+      takes.set(key, t);
+    }
+    t.angles.push(p.angle);
+    t.songIn = Math.min(t.songIn, p.angle.songIn);
+    t.songOut = Math.max(t.songOut, p.angle.songOut);
+    if (p.zero != null) zeroOf.set(key, [...(zeroOf.get(key) ?? []), p.zero]);
+  };
+  for (const p of visible.filter((x) => x.take)) add(p.take!, `Take ${p.take!.replace("_", ".")}`, p);
+  for (const p of visible.filter((x) => !x.take)) {
+    if (p.zero != null) {
+      const hit = [...zeroOf.entries()].find(([, zs]) => zs.some((z) => Math.abs(z - p.zero!) < 12));
+      if (hit) { add(hit[0], takes.get(hit[0])!.label, p); continue; }
+      add(`t${Math.round(p.zero)}`, null, p);
+    } else {
+      add(`clip-${p.angle.id}`, null, p);
+    }
+  }
+  for (const [k, t] of takes) {
+    const zs = zeroOf.get(k);
+    t.startsAt = zs?.length ? Math.round(Math.min(...zs) * 1000) : null;
   }
 
+  const signs = visible.map((p) =>
+    presignDownload(p.r2, 3 * 3600).then((u) => { p.angle.url = u; }, () => {}),
+  );
   const masterUrl = m.r2_key ? presignDownload(m.r2_key, 3 * 3600).catch(() => null) : Promise.resolve(null);
   await Promise.all(signs);
 
   const sorted = [...takes.values()]
     .map((t) => ({ ...t, angles: t.angles.sort((x, y) => x.phone.localeCompare(y.phone) || x.songIn - y.songIn) }))
-    // Most angles first, then in take order: the best-covered passes lead.
-    .sort((x, y) => y.angles.length - x.angles.length || x.key.localeCompare(y.key));
+    // In the order they were played (untimed ones last, by take name).
+    .sort((x, y) => (x.startsAt ?? Infinity) - (y.startsAt ?? Infinity) || x.key.localeCompare(y.key));
 
   return {
     id: song.id,

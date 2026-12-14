@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackButton } from "@/components/BackButton";
-import type { MulticamAngle, MulticamSong } from "@/lib/songs/multicam";
+import type { MulticamAngle, MulticamSong, MulticamTake } from "@/lib/songs/multicam";
 
 // Multicam song player. The master bounce (an <audio>) is the clock; each
 // phone video is muted and kept at clip_t = song_t - offset by a small
@@ -21,6 +21,17 @@ function clock(t: number) {
   return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 }
 
+function takeLabel(t: MulticamTake) {
+  if (t.label) return t.label;
+  if (t.startsAt != null) {
+    const d = new Date(t.startsAt);
+    return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${d
+      .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+      .toLowerCase()}`;
+  }
+  return `${t.angles[0]?.filename.replace(/\.[^.]+$/, "") ?? "Pass"}`;
+}
+
 function isLive(a: MulticamAngle, songT: number) {
   const clipT = songT - a.offset;
   return songT >= a.songIn - 0.05 && songT <= a.songOut + 0.05 && clipT >= 0 && (a.clipDuration == null || clipT < a.clipDuration);
@@ -28,7 +39,11 @@ function isLive(a: MulticamAngle, songT: number) {
 
 export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; initialTake: string | null }) {
   const [takeKey, setTakeKey] = useState(
-    () => song.takes.find((t) => t.key === initialTake)?.key ?? song.takes[0]?.key ?? null,
+    () =>
+      song.takes.find((t) => t.key === initialTake)?.key ??
+      // Start on the pass most phones caught.
+      [...song.takes].sort((a, b) => b.angles.length - a.angles.length)[0]?.key ??
+      null,
   );
   const take = song.takes.find((t) => t.key === takeKey) ?? null;
   const angles = useMemo(() => take?.angles ?? [], [take]);
@@ -220,7 +235,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
               t.key === takeKey ? "bg-white text-black" : "bg-white/10 text-white/80"
             }`}
           >
-            {t.label}
+            <span suppressHydrationWarning>{takeLabel(t)}</span>
             <span className="ml-1.5 opacity-60">{t.angles.length}</span>
           </button>
         ))}
