@@ -41,18 +41,27 @@ export function AddTagSheet({
   onClip,
   onClose,
   onChanged,
+  onToast,
 }: {
   clipId: string;
   tree: TagNode[];
   songs: SongOption[];
   onClip: OnClip;
   onClose: () => void;
-  onChanged: (msg: string) => void;
+  /** A change was saved: reload the clip's tags. */
+  onChanged: (opts: { newTag: boolean }) => void;
+  /** Say what happened, straight away (the tap updates before the save). */
+  onToast: (msg: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("song");
   const [q, setQ] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Optimistic state: a tap flips the tick at once; the save runs behind it
+  // and only undoes the flip if it fails. Cleared when fresh tags arrive.
+  const [overrides, setOverrides] = useState<Map<string, boolean>>(new Map());
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  useEffect(() => setOverrides(new Map()), [onClip]);
+  const isOn = (key: string, actual: boolean) => (overrides.has(key) ? overrides.get(key)! : actual);
 
   useEffect(() => setQ(""), [tab]);
 
@@ -78,21 +87,32 @@ export function AddTagSheet({
   const exact = (list: { name?: string; title?: string }[]) =>
     list.some((x) => (x.name ?? x.title ?? "").toLowerCase() === needle);
 
-  const run = async (key: string, fn: () => Promise<Response>, msg: string) => {
-    if (busy) return;
-    setBusy(key);
+  const run = async (key: string, on: boolean, fn: () => Promise<Response>, msg: string, newTag = false) => {
+    if (pending.has(key)) return;
+    setPending((p) => new Set(p).add(key));
+    setOverrides((o) => new Map(o).set(key, on));
     setError(null);
+    onToast(msg);
     try {
       const res = await fn();
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      onChanged(msg);
+      onChanged({ newTag });
     } catch (err) {
-      setError((err as Error).message);
+      setOverrides((o) => {
+        const n = new Map(o);
+        n.delete(key);
+        return n;
+      });
+      setError(`Couldn't save that: ${(err as Error).message}`);
     } finally {
-      setBusy(null);
+      setPending((p) => {
+        const n = new Set(p);
+        n.delete(key);
+        return n;
+      });
     }
   };
 
@@ -104,15 +124,29 @@ export function AddTagSheet({
     });
 
   const toggleTag = (path: string, name: string, kind?: string, tagId?: string) => {
+    const key = tagId ? `t:${tagId}` : `p:${path.toLowerCase()}`;
     const existing = tagId ? onClip.tags.get(tagId) : undefined;
-    if (existing) return run(path, () => json(`/api/clip-tags/${existing}`, "DELETE"), `Removed ${name}`);
-    return run(path, () => json(`/api/clips/${clipId}/tags`, "POST", { tag: path, ...(kind ? { kind } : {}) }), `Added ${name}`);
+    const on = isOn(key, !!existing);
+    if (on) {
+      // Added a moment ago and not reloaded yet: wait for its id.
+      if (!existing) return;
+      return run(key, false, () => json(`/api/clip-tags/${existing}`, "DELETE"), `Removed ${name}`);
+    }
+    return run(
+      key,
+      true,
+      () => json(`/api/clips/${clipId}/tags`, "POST", { tag: path, ...(kind ? { kind } : {}) }),
+      `Added ${name}`,
+      !tagId,
+    );
   };
 
   const toggleSong = (s: SongOption) => {
-    const on = onClip.songs.has(s.id);
+    const key = `s:${s.id}`;
+    const on = isOn(key, onClip.songs.has(s.id));
     return run(
-      s.id,
+      key,
+      !on,
       () =>
         json(`/api/catalog/songs/${s.id}/clips`, "POST", {
           clip_id: clipId,
@@ -187,10 +221,10 @@ export function AddTagSheet({
           {tab === "song" && (
             <ul>
               {songList.map((s) => {
-                const on = onClip.songs.has(s.id);
+                const on = isOn(`s:${s.id}`, onClip.songs.has(s.id));
                 return (
                   <li key={s.id}>
-                    <button type="button" disabled={!!busy} onClick={() => toggleSong(s)} className={row}>
+                    <button type="button" onClick={() => toggleSong(s)} className={row}>
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px]">♪</span>
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate text-[15px] font-medium">{s.title}</span>
@@ -212,12 +246,12 @@ export function AddTagSheet({
           {tab === "person" && (
             <div className="grid grid-cols-4 gap-x-2 gap-y-3.5 px-2 pt-2">
               {people.map((p) => {
-                const on = onClip.tags.has(p.id);
+                const on = isOn(`t:${p.id}`, onClip.tags.has(p.id));
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    disabled={!!busy}
+                   
                     onClick={() => toggleTag(p.path, p.name, "person", p.id)}
                     className="flex flex-col items-center gap-1.5 transition-transform active:scale-95 disabled:opacity-50"
                   >
@@ -240,7 +274,7 @@ export function AddTagSheet({
               {needle && !exact(people) && (
                 <button
                   type="button"
-                  disabled={!!busy}
+                 
                   onClick={() => toggleTag(`People/${q.trim()}`, q.trim(), "person")}
                   className="flex flex-col items-center gap-1.5 transition-transform active:scale-95"
                 >
@@ -260,7 +294,7 @@ export function AddTagSheet({
             <ul>
               {needle && !exact(others) && (
                 <li>
-                  <button type="button" disabled={!!busy} onClick={() => toggleTag(q.trim(), q.trim())} className={row}>
+                  <button type="button" onClick={() => toggleTag(q.trim(), q.trim())} className={row}>
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[1.5px] border-dashed border-zinc-300">
                       +
                     </span>
@@ -269,11 +303,11 @@ export function AddTagSheet({
                 </li>
               )}
               {others.slice(0, 80).map((n) => {
-                const on = onClip.tags.has(n.id);
+                const on = isOn(`t:${n.id}`, onClip.tags.has(n.id));
                 const parent = n.path.split(/\s*\/\s*/).slice(0, -1).join(" / ");
                 return (
                   <li key={n.id}>
-                    <button type="button" disabled={!!busy} onClick={() => toggleTag(n.path, n.name, undefined, n.id)} className={row}>
+                    <button type="button" onClick={() => toggleTag(n.path, n.name, undefined, n.id)} className={row}>
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate text-[15px] font-medium">{n.name}</span>
                         <span className="truncate text-xs text-muted">

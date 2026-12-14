@@ -6,6 +6,7 @@ import { StoryViewer } from "./StoryViewer";
 import { LibrarySearch } from "./LibrarySearch";
 import { MusicBed } from "./MusicBed";
 import { PageHeader } from "@/components/PageHeader";
+import { sessionUser } from "@/lib/auth/claims";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -15,9 +16,7 @@ export default async function StoryPage({ params }: Props) {
   const { id: storyId } = await params;
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
 
   if (!user?.email) {
     redirect("/login");
