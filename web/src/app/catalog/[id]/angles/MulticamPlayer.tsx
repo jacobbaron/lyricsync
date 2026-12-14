@@ -41,24 +41,43 @@ function isLive(a: MulticamAngle, songT: number) {
   return songT >= a.songIn - 0.05 && songT <= a.songOut + 0.05 && clipT >= 0 && (a.clipDuration == null || clipT < a.clipDuration);
 }
 
-export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; initialTake: string | null }) {
+const ALL = "all";
+
+export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSong; initialTake: string | null }) {
+  // Two phones of the same kind in one pass get numbered ("Drum phone 2").
+  // "All takes" puts every angle of every take on the one bounce timeline,
+  // each labelled with its take.
+  const song = useMemo(() => {
+    const takes = songIn.takes.map((t) => {
+      const seen = new Map<string, number>();
+      return {
+        ...t,
+        angles: t.angles.map((a) => {
+          const n = (seen.get(a.phone) ?? 0) + 1;
+          seen.set(a.phone, n);
+          return n > 1 ? { ...a, phone: `${a.phone} ${n}` } : a;
+        }),
+      };
+    });
+    if (takes.length < 2) return { ...songIn, takes };
+    const all: MulticamTake = {
+      key: ALL,
+      label: "All takes",
+      startsAt: null,
+      songIn: Math.min(...takes.map((t) => t.songIn)),
+      songOut: Math.max(...takes.map((t) => t.songOut)),
+      angles: takes.flatMap((t) =>
+        t.angles.map((a) => ({ ...a, phone: `${a.phone} · ${t.label ? t.label.replace(/^Take /, "") : takeLabel(t)}` })),
+      ),
+    };
+    return { ...songIn, takes: [all, ...takes] };
+  }, [songIn]);
+
   const [takeKey, setTakeKey] = useState(
-    () =>
-      song.takes.find((t) => t.key === initialTake)?.key ??
-      // Start on the pass most phones caught.
-      [...song.takes].sort((a, b) => b.angles.length - a.angles.length)[0]?.key ??
-      null,
+    () => song.takes.find((t) => t.key === initialTake)?.key ?? song.takes[0]?.key ?? null,
   );
   const take = song.takes.find((t) => t.key === takeKey) ?? null;
-  // Two phones of the same kind in one pass get numbered ("Drum phone 2").
-  const angles = useMemo(() => {
-    const seen = new Map<string, number>();
-    return (take?.angles ?? []).map((a) => {
-      const n = (seen.get(a.phone) ?? 0) + 1;
-      seen.set(a.phone, n);
-      return n > 1 ? { ...a, phone: `${a.phone} ${n}` } : a;
-    });
-  }, [take]);
+  const angles = useMemo(() => take?.angles ?? [], [take]);
 
   const [mode, setMode] = useState<"one" | "grid">("one");
   const [activeId, setActiveId] = useState<string | null>(() => firstAngle(angles));
@@ -361,7 +380,7 @@ export function MulticamPlayer({ song, initialTake }: { song: MulticamSong; init
                 src={a.url ?? undefined}
                 muted
                 playsInline
-                preload="auto"
+                preload={mode === "grid" || a.id === activeId || angles.length <= 4 ? "auto" : "metadata"}
                 className={`h-full w-full ${mode === "one" ? "object-contain" : "object-cover lg:object-contain"} ${live ? "" : "opacity-25"}`}
               />
               {mode === "grid" && (
