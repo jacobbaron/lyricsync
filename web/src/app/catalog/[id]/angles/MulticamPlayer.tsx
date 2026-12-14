@@ -178,7 +178,9 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
               ta.currentTime = Math.max(0, tt + 0.05);
               takeSeek.current = now;
             } else {
-              const r = Math.abs(d) < 0.015 ? 1 : Math.min(1.04, Math.max(0.96, 1 - d));
+              // Two audio clocks both report coarse currentTime, so keep a
+              // wide dead band and a gentle rate: music warbles at 4%.
+              const r = Math.abs(d) < 0.03 ? 1 : Math.min(1.02, Math.max(0.98, 1 - d / 2));
               if (Math.abs(ta.playbackRate - r) > 0.003) ta.playbackRate = r;
             }
           }
