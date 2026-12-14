@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShareClips } from "@/app/library/ShareClips";
+import { AddTagSheet, type SongOption, type TagNode } from "./AddTagSheet";
 
 // Full-screen clip player + tap-to-tag faces (mobile redesign, phase 3).
 // Tags come from GET /api/clips/{id}/tags; a face tag is a person tag posted
@@ -35,7 +36,9 @@ type ClipTag = {
 
 type Person = { id: string; name: string; path: string };
 
-type TagTreeNode = { id: string; name: string; kind: string; path: string; status: string; children: TagTreeNode[] };
+type ClipSong = { id: string; song_id: string; start_s: number | null; status: string; title: string | null };
+
+type TagTreeNode = TagNode;
 
 const leaf = (path: string | null) => (path ?? "").split(/\s*\/\s*/).pop() ?? "";
 
@@ -67,7 +70,10 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
   const [t, setT] = useState(0);
   const [duration, setDuration] = useState(clip.durationSecs ?? 0);
   const [tags, setTags] = useState<ClipTag[]>([]);
-  const [people, setPeople] = useState<Person[]>([]);
+  const [tree, setTree] = useState<TagNode[]>([]);
+  const [clipSongs, setClipSongs] = useState<ClipSong[]>([]);
+  const [catalog, setCatalog] = useState<SongOption[]>([]);
+  const [adding, setAdding] = useState(false);
   const [tagging, setTagging] = useState(false);
   const [tap, setTap] = useState<Region | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
@@ -79,30 +85,30 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
 
   const loadTags = useCallback(async () => {
     const res = await fetch(`/api/clips/${clip.id}/tags`);
-    if (res.ok) setTags(((await res.json()).tags ?? []) as ClipTag[]);
+    if (!res.ok) return;
+    const d = await res.json();
+    setTags((d.tags ?? []) as ClipTag[]);
+    setClipSongs((d.songs ?? []) as ClipSong[]);
   }, [clip.id]);
+
+  const loadTree = useCallback(async () => {
+    const d = await fetch("/api/tags")
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (d) setTree(d.tags ?? []);
+  }, []);
 
   useEffect(() => {
     loadTags();
-    fetch("/api/tags")
+    fetch("/api/catalog/songs")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!d) return;
-        const out: Person[] = [];
-        const walk = (ns: TagTreeNode[]) =>
-          ns.forEach((n) => {
-            if (n.kind === "person" && n.children.length === 0 && n.status !== "archived")
-              out.push({ id: n.id, name: n.name, path: n.path });
-            walk(n.children);
-          });
-        walk(d.tags ?? []);
-        setPeople(out);
-      })
+      .then((d) => d && setCatalog(((d.songs ?? []) as SongOption[]).map((s) => ({ id: s.id, title: s.title, album: s.album }))))
       .catch(() => {});
+    loadTree();
     const onResize = () => setLayout((n) => n + 1);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [loadTags]);
+  }, [loadTags, loadTree]);
 
   useEffect(() => {
     if (!toast) return;
@@ -117,6 +123,27 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
   const moments = timed.filter((x) => !(x.kind === "person" && x.region));
   // Faces tagged on (about) this frame, drawn as rings while paused.
   const facesHere = !playing ? faces.filter((f) => Math.abs(f.start_s! - t) < 0.75) : [];
+
+  const people = useMemo(() => {
+    const out: Person[] = [];
+    const walk = (ns: TagTreeNode[]) =>
+      ns.forEach((n) => {
+        if (n.kind === "person" && n.children.length === 0 && n.status !== "archived")
+          out.push({ id: n.id, name: n.name, path: n.path });
+        walk(n.children);
+      });
+    walk(tree);
+    return out;
+  }, [tree]);
+
+  const songsHere = clipSongs.filter((s) => s.status !== "rejected" && s.start_s == null);
+  const onClip = useMemo(
+    () => ({
+      tags: new Map(tags.filter((x) => x.start_s == null && x.status !== "rejected").map((x) => [x.tag_id, x.id])),
+      songs: new Set(clipSongs.filter((s) => s.status !== "rejected" && s.start_s == null).map((s) => s.song_id)),
+    }),
+    [tags, clipSongs],
+  );
 
   const sortedWhole = useMemo(() => {
     const order: Record<string, number> = { session: 0, person: 1, pet: 2, place: 3 };
@@ -183,7 +210,7 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-      await loadTags();
+      await Promise.all([loadTags(), loadTree()]);
       setPopped(body.clip_tag_id ?? null);
       setToast(`Tagged ${name} at ${clock(at)}`);
       stopTagging();
@@ -348,8 +375,22 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
           {clip.description && <p className="text-[13px] leading-relaxed text-white/75">{clip.description}</p>}
         </div>
 
-        {sortedWhole.length > 0 && (
+        {sortedWhole.length + songsHere.length > 0 && (
           <ul className="flex flex-wrap gap-2" aria-label="Tags">
+            {songsHere.map((s) => (
+              <li key={s.id}>
+                <Link
+                  href={`/catalog/${s.song_id}`}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ${
+                    s.status === "proposed" ? "border border-dashed border-white/40" : "bg-white/10"
+                  }`}
+                >
+                  <span aria-hidden="true">♪</span>
+                  {s.title ?? "Song"}
+                  {s.status === "proposed" && <span className="text-white/60">?</span>}
+                </Link>
+              </li>
+            ))}
             {sortedWhole.map((x) => (
               <li key={x.id}>
                 <Link
@@ -364,6 +405,18 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
             ))}
           </ul>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            videoRef.current?.pause();
+            setAdding(true);
+          }}
+          className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-accent text-[15px] font-semibold text-ink"
+        >
+          <Icon size={19} d={<path d="M12 5v14M5 12h14" />} />
+          Add a tag
+        </button>
 
         <div className="flex gap-2.5">
           <button
@@ -452,10 +505,25 @@ export function ClipPlayer({ clip, back }: { clip: Clip; back: string }) {
         </div>
       )}
 
+      {adding && (
+        <AddTagSheet
+          clipId={clip.id}
+          tree={tree}
+          songs={catalog}
+          onClip={onClip}
+          onClose={() => setAdding(false)}
+          onChanged={(msg) => {
+            setToast(msg);
+            loadTags();
+            loadTree();
+          }}
+        />
+      )}
+
       {toast && (
         <div
           role="status"
-          className="animate-pop fixed inset-x-0 bottom-6 z-50 mx-auto w-max max-w-[90vw] rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-ink shadow-lg"
+          className={`animate-pop fixed inset-x-0 z-[60] ${adding ? "top-[max(16px,env(safe-area-inset-top))]" : "bottom-6"} mx-auto w-max max-w-[90vw] rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-ink shadow-lg`}
         >
           {toast}
         </div>
