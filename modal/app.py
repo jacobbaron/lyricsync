@@ -2388,11 +2388,13 @@ def _queue_visual_analyses(clip_ids: list[str] | None = None) -> dict:
     return {"queued": queued, "need": len(todo), "budget": budget}
 
 
+# Cron, not Period: a Period timer restarts on every deploy, and main deploys
+# Modal several times an hour on busy days, so an hourly Period never fired.
 @app.function(image=analyze_image, secrets=secrets, timeout=300,
-              schedule=modal.Period(hours=1))
+              schedule=modal.Cron("17 * * * *"))
 def visual_backfill() -> None:
-    """Hourly: fill in descriptions for clips whose analysis never finished
-    (e.g. it failed while the Gemini account was out of credit)."""
+    """Hourly (at :17): fill in descriptions for clips whose analysis never
+    finished (e.g. it failed while the Gemini account was out of credit)."""
     _queue_visual_analyses.local(None)
 
 
