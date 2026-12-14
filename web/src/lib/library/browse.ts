@@ -271,7 +271,9 @@ function metadataMatch(
   for (const ref of visibleTags) {
     const tag = tagById.get(ref.tag_id);
     if (!tag) continue;
-    consider("tag", ref.note ? `${tag.name}: ${ref.note}` : tag.name, 3, ref.start_s);
+    // Match the tag's name only: a clip tag's note is the tagger's working
+    // note (e.g. "Jacob: whole batch is ...") and is never shown as a snippet.
+    consider("tag", tag.name, 3, ref.start_s);
     for (const a of tag.aliases) consider("tag", `${tag.name} (${a})`, 2.5, ref.start_s);
   }
   for (const s of visibleSongs) consider("song", s.title, 3);

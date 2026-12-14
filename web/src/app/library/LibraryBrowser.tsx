@@ -93,6 +93,18 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
+/**
+ * The search match is shown under the description only when it adds
+ * something: what was said, or a timed moment. A whole-clip tag, song,
+ * project or filename match is already visible as a chip or the card title,
+ * and a description match is the description itself.
+ */
+function showsMatch(m: { kind: string; timestamp: number | null } | null): m is { kind: string; snippet: string; timestamp: number | null; score: number } {
+  if (!m) return false;
+  if (m.kind === "transcript" || m.kind === "highlight") return true;
+  return m.kind === "tag" && m.timestamp != null;
+}
+
 const MATCH_LABEL: Record<string, string> = {
   transcript: "said",
   visual_description: "seen",
@@ -425,14 +437,14 @@ export function LibraryBrowser() {
         >
           {c.project_name}
         </button>
-        {c.match && (
-          <p className="text-xs text-zinc-700 dark:text-zinc-300 line-clamp-3">
+        {c.visual_description && (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-2">{c.visual_description}</p>
+        )}
+        {showsMatch(c.match) && (
+          <p className="text-xs text-zinc-700 dark:text-zinc-300 line-clamp-2">
             <span className="mr-1 text-[10px] uppercase tracking-wide text-zinc-400">{MATCH_LABEL[c.match.kind] ?? c.match.kind}</span>
             <Snippet text={c.match.snippet} />
           </p>
-        )}
-        {!c.match && c.visual_description && (
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-2">{c.visual_description}</p>
         )}
         <div className="flex flex-wrap gap-1 pt-0.5">
           {c.songs.map((s) => (
@@ -681,7 +693,7 @@ function ClipModal({
           <Link href={`/projects/${clip.project_id}`} className="text-xs text-zinc-500 underline">
             Open project “{clip.project_name}”
           </Link>
-          {clip.match && (
+          {showsMatch(clip.match) && (
             <p className="text-sm">
               <span className="mr-1 text-[10px] uppercase tracking-wide text-zinc-400">{MATCH_LABEL[clip.match.kind] ?? clip.match.kind}</span>
               {clip.match.timestamp != null && (

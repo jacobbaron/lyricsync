@@ -20,7 +20,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
   let q = supabase
     .from("clip_tags")
-    .select("id, tag_id, start_s, end_s, note, status, source, confidence, evidence, run_id, reviewed_by, reviewed_at, created_at")
+    .select("id, tag_id, start_s, end_s, region, note, status, source, confidence, evidence, run_id, reviewed_by, reviewed_at, created_at")
     .eq("clip_id", id)
     .order("start_s", { ascending: true, nullsFirst: true });
   if (!includeRejected) q = q.neq("status", "rejected");
@@ -68,6 +68,11 @@ const AddBody = z.object({
   as_agent: z.boolean().optional(),
   propose: z.boolean().optional(),
   run_id: z.string().uuid().optional(),
+  /** Where in the frame (fractions of the display frame), for a face tapped on
+   * a paused frame. Needs start_s. */
+  region: z
+    .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) })
+    .optional(),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -127,6 +132,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         tag_id: tag.id,
         start_s: b.start_s ?? null,
         end_s: b.end_s ?? null,
+        region: b.start_s != null ? (b.region ?? null) : null,
         run_id: b.run_id ?? null,
         created_by: agent ? "librarian" : ownerEmail,
         ...fields,

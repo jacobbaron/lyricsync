@@ -58,7 +58,7 @@ session, and are scoped to the caller's libraries by RLS.
 | `POST /api/tags` | create a tag by path `{path, kind?, definition?, aliases?, propose?}` |
 | `GET/PATCH /api/tags/{id}` | a tag and its clips / rename, move (`parent_id`), redefine, aliases, kind, `status: active|archived|proposed` |
 | `POST /api/tags/{id}/merge {into}` | merge (clip tags + children move, names become aliases) |
-| `GET/POST /api/clips/{id}/tags` | a clip's tags + songs / tag it outside a run (`as_agent`, `propose` for the librarian) |
+| `GET/POST /api/clips/{id}/tags` | a clip's tags + songs / tag it outside a run (`as_agent`, `propose` for the librarian). A person tapping a face on a paused frame posts a person tag with `start_s`/`end_s` = that time and `region` `{x, y, w, h}` (fractions of the frame). The librarian never sets `region` and never names faces. |
 | `PATCH/DELETE /api/clip-tags/{id}` | approve/reject or fix a moment's range/note / reject |
 
 `kind` is one of `topic, activity, video_type, person, pet, place, brand, flag, custom, session`.

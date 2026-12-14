@@ -73,7 +73,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
           {clips.map((c) => (
             <li key={c.id}>
               <Link
-                href={`/projects/${c.project_id}/clips/${c.id}`}
+                href={`/projects/${c.project_id}/clips/${c.id}?from=/sessions/${id}`}
                 className="relative block aspect-[3/4] overflow-hidden rounded-[10px] transition-transform active:scale-[0.97]"
               >
                 <Cover clipId={c.id} alt={c.filename} className="h-full w-full" />
