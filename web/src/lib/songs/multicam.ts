@@ -36,6 +36,10 @@ export type MulticamAngle = {
   /** Playback URL: a small proxy when one exists, else the original. */
   url: string | null;
   isProxy: boolean;
+  /** The raw take mix of this pass (private, never sent to a third party)
+   *  and where this video sits in it: take_t = clip_t + takeOffset. */
+  takeMixUrl: string | null;
+  takeOffset: number | null;
 };
 
 export type MulticamTake = {
@@ -104,7 +108,7 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
 
   // Select * on the embeds so the page keeps working before or after newer
   // columns (clips.proxy_r2_key, clip_songs.take) exist.
-  const [{ data: aligns }, { data: links }] = await Promise.all([
+  const [{ data: aligns }, { data: links }, { data: mixRows }] = await Promise.all([
     supabase
       .from("clip_alignments")
       .select("id, clip_id, footage_start, footage_end, song_start, confidence, method, status, clips(*)")
@@ -112,7 +116,24 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
       .eq("status", "ready")
       .not("song_start", "is", null),
     supabase.from("clip_songs").select("*").eq("song_id", catalogSongId).neq("status", "rejected"),
+    // Rough mixes of each recorded pass ("Take 04 - Song.mp3"), by pass number.
+    supabase
+      .from("songs")
+      .select("id, filename, r2_key, stem_type")
+      .eq("catalog_song_id", catalogSongId)
+      .eq("kind", "stem")
+      .eq("stem_type", "take_mix")
+      .eq("status", "ready"),
   ]);
+  const mixKeyByPass = new Map<string, string>();
+  for (const r of (mixRows ?? []) as Row[]) {
+    const m = /^Take (\d+)\b/.exec(String(r.filename ?? ""));
+    if (m && r.r2_key) mixKeyByPass.set(m[1], String(r.r2_key));
+  }
+  const mixUrlByPass = new Map<string, string>();
+  await Promise.all(
+    [...mixKeyByPass].map(([p, k]) => presignDownload(k, 3 * 3600).then((u) => { mixUrlByPass.set(p, u); }, () => {})),
+  );
 
   const linksByClip = new Map<string, Row[]>();
   for (const l of (links ?? []) as Row[]) {
@@ -166,6 +187,10 @@ export async function loadMulticamSong(supabase: SupabaseClient, catalogSongId: 
         status: (link?.status as string | undefined) ?? "confirmed",
         url: null,
         isProxy: Boolean(clip.proxy_r2_key),
+        // A Logic take "04_13": the pass is the first number.
+        takeMixUrl: link?.take ? mixUrlByPass.get(String(link.take).split("_")[0]) ?? null : null,
+        takeOffset:
+          link && num(link.take_start_s) != null ? (num(link.take_start_s) as number) - (num(link.start_s) ?? fs) : null,
       },
       take: (link?.take as string | null | undefined) ?? null,
       // Wall-clock time the bounce's 0:00 fell at during this pass.

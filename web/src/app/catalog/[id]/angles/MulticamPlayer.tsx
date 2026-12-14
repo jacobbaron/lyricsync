@@ -85,7 +85,12 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
   const [shownId, setShownId] = useState<string | null>(() => firstAngle(angles));
   const [playing, setPlaying] = useState(false);
   const [songT, setSongT] = useState(take?.songIn ?? 0);
-  const [phoneAudio, setPhoneAudio] = useState(false);
+  // What you hear: the master bounce, the raw mix of the take being shown,
+  // or the shown phone's own microphone.
+  const [hear, setHear] = useState<"master" | "take" | "phone">("master");
+  const phoneAudio = hear === "phone";
+  const takeAudioRef = useRef<HTMLAudioElement>(null);
+  const takeSeek = useRef(0);
   const [ready, setReady] = useState(false);
   const [wide, setWide] = useState(false);
   useEffect(() => {
@@ -118,8 +123,8 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
       localStorage.setItem("ls-multicam-nudge-ms", String(v));
       return v;
     });
-  const state = useRef({ angles, mode, activeId, playing, phoneAudio });
-  state.current = { angles, mode, activeId, playing, phoneAudio };
+  const state = useRef({ angles, mode, activeId, playing, phoneAudio, hear });
+  state.current = { angles, mode, activeId, playing, phoneAudio, hear };
 
   // New take: the phone that's rolling first, and jump to where the take
   // starts on the bounce.
@@ -151,6 +156,35 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
       if (now - lastUi > 100) {
         lastUi = now;
         setSongT(st);
+      }
+      // The take mix follows the shown angle: take_t = clip_t + takeOffset.
+      const ta = takeAudioRef.current;
+      const act = s.angles.find((x) => x.id === s.activeId);
+      if (ta) {
+        const want = s.hear === "take" && s.playing && act?.takeMixUrl && act.takeOffset != null;
+        if (!want) {
+          if (!ta.paused) ta.pause();
+        } else {
+          const tt = audio.currentTime - act!.offset + act!.takeOffset!;
+          if (ta.paused) {
+            if (now - takeSeek.current > 1500) {
+              ta.currentTime = Math.max(0, tt + 0.05);
+              takeSeek.current = now;
+              ta.play().catch(() => {});
+            }
+          } else if (!ta.seeking) {
+            const d = ta.currentTime - tt;
+            if (Math.abs(d) > 0.15 && now - takeSeek.current > SEEK_COOLDOWN_MS) {
+              ta.currentTime = Math.max(0, tt + 0.05);
+              takeSeek.current = now;
+            } else {
+              // Two audio clocks both report coarse currentTime, so keep a
+              // wide dead band and a gentle rate: music warbles at 4%.
+              const r = Math.abs(d) < 0.03 ? 1 : Math.min(1.02, Math.max(0.98, 1 - d / 2));
+              if (Math.abs(ta.playbackRate - r) > 0.003) ta.playbackRate = r;
+            }
+          }
+        }
       }
       for (const a of s.angles) {
         const v = videos.current.get(a.id);
@@ -197,10 +231,10 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // Master audio muted while listening to the phone.
+  // The master keeps running as the clock; it's only muted.
   useEffect(() => {
-    if (audioRef.current) audioRef.current.muted = phoneAudio;
-  }, [phoneAudio]);
+    if (audioRef.current) audioRef.current.muted = hear !== "master";
+  }, [hear]);
 
   // Swap what's on screen once the newly picked angle has a frame.
   useEffect(() => {
@@ -316,6 +350,8 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
 
   return (
     <Shell title={song.title} id={song.id}>
+      {/* Raw take mix of the shown angle's pass (private, plays only here) */}
+      <audio ref={takeAudioRef} src={active?.takeMixUrl ?? undefined} preload="auto" />
       <audio
         ref={audioRef}
         src={song.master.url}
@@ -509,12 +545,25 @@ export function MulticamPlayer({ song: songIn, initialTake }: { song: MulticamSo
 
       <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-6 text-[12px] text-white/50 lg:px-0">
         <span className="min-w-0 truncate">Synced to {song.master.filename ?? "the master"}</span>
-        <button
-          onClick={() => setPhoneAudio((p) => !p)}
-          className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white/80"
-        >
-          {phoneAudio ? "Hear: phone" : "Hear: master"}
-        </button>
+        <span className="flex shrink-0 gap-1 rounded-full bg-white/10 p-0.5" role="group" aria-label="What you hear">
+          <span className="self-center pl-2 pr-1 text-white/45">Hear</span>
+          {(["master", "take", "phone"] as const).map((h) => {
+            const off = h === "take" && !(active?.takeMixUrl && active.takeOffset != null);
+            return (
+              <button
+                key={h}
+                disabled={off}
+                onClick={() => setHear(h)}
+                title={off ? "No take audio for this video" : undefined}
+                className={`rounded-full px-2.5 py-1 capitalize ${
+                  hear === h ? "bg-white text-black" : off ? "text-white/25" : "text-white/75"
+                }`}
+              >
+                {h}
+              </button>
+            );
+          })}
+        </span>
       </div>
       {/* By-ear fix if the picture runs ahead of or behind the sound */}
       <div className="flex items-center justify-between gap-3 px-4 pb-10 text-[12px] text-white/50 lg:px-0">
