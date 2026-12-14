@@ -73,7 +73,7 @@ export function TabBar() {
                           md:w-auto md:flex-row md:gap-2 md:rounded-full md:px-3 md:py-2 md:text-sm
                           ${active ? "font-semibold text-ink md:bg-mist" : "font-medium text-muted hover:text-ink"}`}
             >
-              <span className="md:hidden">{t.icon}</span>
+              <span key={active ? "on" : "off"} className={`md:hidden ${active ? "animate-pop" : ""}`}>{t.icon}</span>
               {t.label}
               <span
                 aria-hidden="true"

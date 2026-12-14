@@ -151,13 +151,19 @@ export function RenderingCard({
 }) {
   const router = useRouter();
   const [now, setNow] = useState(() => Date.now());
+  const [finished, setFinished] = useState(false);
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const poll = setInterval(async () => {
       const r = await fetch(`/api/stories/${storyId}`).catch(() => null);
       const d = r?.ok ? await r.json().catch(() => null) : null;
       const status = d?.status;
-      if (status && status !== "rendering") router.refresh();
+      if (status === "done") {
+        // A moment to celebrate, then the poster takes the card's place.
+        setFinished(true);
+        clearInterval(poll);
+        setTimeout(() => router.refresh(), 1400);
+      } else if (status && status !== "rendering") router.refresh();
     }, 5000);
     return () => {
       clearInterval(tick);
@@ -167,15 +173,35 @@ export function RenderingCard({
   const since = startedAt ? Math.max(0, (now - Date.parse(startedAt)) / 1000) : null;
 
   return (
-    <Link href={`/stories/${storyId}`} className="flex items-center gap-3 rounded-2xl border border-line p-3 md:max-w-md">
-      <Poster src={cover} className="h-[72px] w-[54px] shrink-0 rounded-xl" />
+    <Link
+      href={`/stories/${storyId}`}
+      className={`relative flex items-center gap-3 rounded-2xl border p-3 transition-colors md:max-w-md ${
+        finished ? "border-accent bg-accent-soft/40" : "border-line"
+      }`}
+    >
+      <span className="relative shrink-0">
+        <Poster src={cover} className={`h-[72px] w-[54px] rounded-xl ${finished ? "animate-pop" : ""}`} />
+        {finished &&
+          Array.from({ length: 10 }, (_, k) => (
+            <span
+              key={k}
+              aria-hidden="true"
+              className={`animate-burst absolute top-1/2 left-1/2 h-2 w-2 rounded-full ${k % 3 === 0 ? "bg-ink" : "bg-accent"}`}
+              style={{ ["--a" as string]: `${k * 36}deg` }}
+            />
+          ))}
+      </span>
       <span className="flex min-w-0 flex-1 flex-col gap-2">
         <span className="truncate text-[15px] font-semibold">{title}</span>
         <span className="relative h-1.5 overflow-hidden rounded-full bg-mist">
-          <span className="animate-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-accent" />
+          {finished ? (
+            <span className="absolute inset-0 rounded-full bg-accent transition-all" />
+          ) : (
+            <span className="animate-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-accent" />
+          )}
         </span>
-        <span className="text-xs text-muted tabular-nums">
-          Rendering{since != null && since < 3600 ? ` · ${clock(since)} so far` : ""}
+        <span className={`text-xs tabular-nums ${finished ? "font-semibold text-ink" : "text-muted"}`} role="status">
+          {finished ? "Ready ✓" : `Rendering${since != null && since < 3600 ? ` · ${clock(since)} so far` : ""}`}
         </span>
       </span>
     </Link>

@@ -94,7 +94,7 @@ export default async function CutsPage() {
           </div>
         ) : (
           <ul className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
-            {done.map((s) => {
+            {done.map((s, i) => {
               const list = shots(s);
               const secs = list.reduce((a, b) => a + b.secs, 0) || s.estimated_duration_secs || 0;
               const meta = [
@@ -106,7 +106,7 @@ export default async function CutsPage() {
                 .filter(Boolean)
                 .join(" · ");
               return (
-                <li key={s.id} className="relative">
+                <li key={s.id} className="animate-rise relative" style={{ ["--i" as string]: i }}>
                   <Link href={`/stories/${s.id}`} className="group flex flex-col gap-2">
                     <Poster
                       src={cover(s)}

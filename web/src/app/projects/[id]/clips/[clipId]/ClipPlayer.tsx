@@ -234,7 +234,7 @@ export function ClipPlayer({ clip, back, startAt = null }: { clip: Clip; back: s
 
   return (
     <main className="dark relative flex min-h-[100svh] flex-col bg-[#0b0b0b] text-white">
-      <div className="relative h-[62svh] min-h-[320px] w-full bg-black">
+      <div className="animate-cover relative h-[62svh] min-h-[320px] w-full overflow-hidden bg-black">
         <video
           ref={videoRef}
           src={`/api/clips/${clip.id}/media`}

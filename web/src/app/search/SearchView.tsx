@@ -320,21 +320,35 @@ export function SearchView() {
         </div>
       )}
 
-      {!browsing || data ? (
+      {!browsing || data || loading ? (
         <section className="flex flex-col gap-3">
           {(q || tagId || songId || clips.length > 0) && (
             <h2 className="pt-1 text-xs font-semibold tracking-[0.6px] text-muted uppercase">
               {browsing ? "Newest clips" : q ? (loading ? "Searching…" : `${shown.length} clip${shown.length === 1 ? "" : "s"}`) : "Clips"}
             </h2>
           )}
+          {loading && !data && (
+            <ul className="flex flex-col gap-3.5" aria-hidden="true">
+              {[0, 1, 2, 3].map((k) => (
+                <li key={k} className="flex gap-3">
+                  <span className="skeleton h-24 w-[72px] shrink-0 rounded-xl" />
+                  <span className="flex flex-1 flex-col gap-2 pt-1">
+                    <span className="skeleton h-3 w-1/2 rounded" />
+                    <span className="skeleton h-3.5 w-full rounded" />
+                    <span className="skeleton h-3.5 w-4/5 rounded" />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           <ul className="flex flex-col gap-3.5">
-            {(browsing ? shown.slice(0, 12) : shown).map((c) => {
+            {(browsing ? shown.slice(0, 12) : shown).map((c, i) => {
               const m = c.match;
               const textMatch = m && (m.kind === "transcript" || m.kind === "highlight" || m.kind === "visual_description");
               const line = textMatch ? m!.snippet : c.visual_description ? markTerms(c.visual_description, terms) : null;
               const ts = m?.timestamp;
               return (
-                <li key={c.id}>
+                <li key={c.id} className="animate-rise" style={{ ["--i" as string]: i }}>
                   <Link href={clipHref(c)} className="flex items-start gap-3 rounded-2xl transition-transform active:scale-[0.99]">
                     <span className="relative shrink-0">
                       <Cover clipId={c.id} className="block h-24 w-[72px] rounded-xl" />
