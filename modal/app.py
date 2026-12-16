@@ -5228,7 +5228,8 @@ def _proxy_cmd(src: Path, out: Path) -> list[str]:
 @app.function(image=image, secrets=secrets, timeout=3600, cpu=4.0)
 def _proxy_worker(clip_id: str) -> None:
     sb = _supabase()
-    r2, bucket = _r2()
+    r2 = _r2()
+    bucket = os.environ["R2_BUCKET_NAME"]
     rows = sb.table("clips").select("id, project_id, r2_key, proxy_r2_key").eq("id", clip_id).limit(1).execute().data
     if not rows or not rows[0].get("r2_key") or rows[0].get("proxy_r2_key"):
         return
