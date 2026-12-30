@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 // the project to 'generating_stories', and fires the Modal generate endpoint.
 // Returns { round_id } immediately — the worker fills in stories async.
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -167,3 +168,5 @@ export async function POST(
 
   return NextResponse.json({ round_id: round.id }, { status: 202 });
 }
+
+export const POST = withUsage("/api/projects/[id]/generate", "POST", handlePOST);

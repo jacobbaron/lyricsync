@@ -45,6 +45,8 @@ Songs are not tags: they're `clip_songs` rows on catalog songs (see
 
 ## API
 
+Send `X-LyricSync-Client: librarian` (and `X-LyricSync-Session: <run date or session id>`) on every call so the run shows up in usage logging (docs/usage_logging.md).
+
 All routes take the app API key (`Authorization: Bearer lsk_…`) or a browser
 session, and are scoped to the caller's libraries by RLS.
 

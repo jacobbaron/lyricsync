@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 // speech-probability curve (stored in R2; read back via GET /api/clips/[id]/audio).
 // Auth + ownership only; the heavy lifting is the Modal analyze_clip_audio job.
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -68,3 +69,5 @@ export async function POST(
   }));
   return NextResponse.json(payload, { status: upstream.status });
 }
+
+export const POST = withUsage("/api/clips/[id]/audio-analysis", "POST", handlePOST);

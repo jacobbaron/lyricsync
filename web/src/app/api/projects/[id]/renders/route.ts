@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
 
 type RangeRow = { source?: string; start?: number; end?: number };
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -102,3 +103,5 @@ export async function GET(
 
   return NextResponse.json({ renders });
 }
+
+export const GET = withUsage("/api/projects/[id]/renders", "GET", handleGET);

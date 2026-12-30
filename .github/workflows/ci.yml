@@ -32,6 +32,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Usage logging covers every API route
+        run: npm run check:usage
+
+      - name: Unit tests
+        run: npm test
+
       - name: Build
         run: npm run build
         env:

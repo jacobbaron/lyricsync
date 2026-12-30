@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { presignDownload } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 
 const TTL = 3600; // 1 hour
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -51,3 +52,5 @@ export async function GET(
 
   return NextResponse.json({ playback_url, download_url });
 }
+
+export const GET = withUsage("/api/stories/[id]/signed-url", "GET", handleGET);

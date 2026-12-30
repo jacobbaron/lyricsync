@@ -11,6 +11,7 @@ import {
   redirectUri,
 } from "@/lib/dropbox/client";
 import { syncSource } from "@/lib/dropbox/sync";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ export const maxDuration = 300;
 // GET /api/integrations/dropbox/callback?code=&state= — finish OAuth, store the
 // refresh token, and run a first sync (anything already in the folder is
 // picked up).
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const url = new URL(request.url);
   const origin = url.origin;
   const back = (q: string) => NextResponse.redirect(`${origin}/settings/dropbox?${q}`);
@@ -89,3 +90,5 @@ export async function GET(request: Request) {
   res.cookies.delete({ name: "dbx_oauth_nonce", path: "/api/integrations/dropbox" });
   return res;
 }
+
+export const GET = withUsage("/api/integrations/dropbox/callback", "GET", handleGET);

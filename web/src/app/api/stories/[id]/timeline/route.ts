@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 // timeline from ranges_json on the fly, so ranges_json is included for
 // context.
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -44,3 +45,5 @@ export async function GET(
     ranges: story.ranges_json,
   });
 }
+
+export const GET = withUsage("/api/stories/[id]/timeline", "GET", handleGET);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -9,7 +10,7 @@ export const runtime = "nodejs";
 //
 // Response: { rounds: [{ id, round, prompt, created_at, stories: [...] }] }
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -94,7 +95,7 @@ interface Range {
 // Body: { ranges: [{ source, start, end }], title?: string, description?: string }
 // title/description are optional; when omitted the cut shows as "Untitled cut".
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -210,3 +211,6 @@ export async function POST(
 
   return NextResponse.json({ id: story.id }, { status: 201 });
 }
+
+export const GET = withUsage("/api/projects/[id]/stories", "GET", handleGET);
+export const POST = withUsage("/api/projects/[id]/stories", "POST", handlePOST);

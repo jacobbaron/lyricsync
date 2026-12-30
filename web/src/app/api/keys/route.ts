@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { generateApiKey } from "@/lib/auth/apiKey";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/keys ──────────────────────────────────────────────────────────
 // Lists the caller's active (non-revoked) API keys. Secrets are never returned;
 // only label, display prefix, and timestamps.
-export async function GET() {
+async function handleGET() {
   const supabase = await createClient();
   const {
     data: { user },
@@ -34,7 +35,7 @@ const Body = z.object({ label: z.string().trim().max(100).optional() });
 // ── POST /api/keys ─────────────────────────────────────────────────────────
 // Issues a new API key owned by the caller. Returns the plaintext secret EXACTLY
 // ONCE in the `key` field — it is not stored and cannot be retrieved again.
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const parsed = Body.safeParse(body ?? {});
   if (!parsed.success) {
@@ -74,3 +75,6 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ...data, key: plaintext }, { status: 201 });
 }
+
+export const GET = withUsage("/api/keys", "GET", handleGET);
+export const POST = withUsage("/api/keys", "POST", handlePOST);

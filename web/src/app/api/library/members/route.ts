@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ const Body = z.object({
   role: z.enum(["owner", "editor", "viewer"]).default("editor"),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body", issues: parsed.error.issues }, { status: 400 });
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
 }
 
 // ── DELETE /api/library/members?library_id=&email= ──────────────────────────
-export async function DELETE(request: Request) {
+async function handleDELETE(request: Request) {
   const url = new URL(request.url);
   const libraryId = url.searchParams.get("library_id");
   const email = url.searchParams.get("email")?.trim().toLowerCase();
@@ -54,3 +55,6 @@ export async function DELETE(request: Request) {
   if (!count) return NextResponse.json({ error: "Member not found" }, { status: 404 });
   return new NextResponse(null, { status: 204 });
 }
+
+export const POST = withUsage("/api/library/members", "POST", handlePOST);
+export const DELETE = withUsage("/api/library/members", "DELETE", handleDELETE);

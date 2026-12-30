@@ -3,6 +3,7 @@ import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { type Bed, cutDuration, triggerRender } from "@/lib/songs/bed";
 import { type LyricLine, lyricCaptionOps } from "@/lib/songs/captions";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -28,7 +29,7 @@ const Body = z.object({
   dry_run: z.boolean().optional(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -147,3 +148,5 @@ export async function POST(
     revision: (payload as { revision?: number }).revision ?? null,
   });
 }
+
+export const POST = withUsage("/api/stories/[id]/lyric-captions", "POST", handlePOST);

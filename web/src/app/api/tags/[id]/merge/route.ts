@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { TAG_COLUMNS, loadTags, type TagRow } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
 const Body = z.object({ into: z.string().uuid() });
 const RANK: Record<string, number> = { approved: 2, proposed: 1, rejected: 0 };
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Body must be {into: <tag id>}" }, { status: 400 });
@@ -80,3 +81,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const POST = withUsage("/api/tags/[id]/merge", "POST", handlePOST);

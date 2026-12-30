@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { deleteObjects } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ interface Range {
   end: number;
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -113,7 +114,7 @@ export async function POST(
 //
 // Only 'done' stories have an output to delete; anything else is a 409.
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -154,3 +155,6 @@ export async function DELETE(
 
   return NextResponse.json({ status: "deleted" });
 }
+
+export const POST = withUsage("/api/stories/[id]/render", "POST", handlePOST);
+export const DELETE = withUsage("/api/stories/[id]/render", "DELETE", handleDELETE);

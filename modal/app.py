@@ -136,6 +136,73 @@ def _supabase():
     )
 
 
+# ---------------------------------------------------------------------------
+# Usage logging for background jobs (docs/usage_logging.md)
+# ---------------------------------------------------------------------------
+# `@_job_usage("render")` goes directly above a worker's `def` (below
+# `@app.function`). After the job it writes one `api_events` row (source
+# 'job'): duration, ok/failed, exception type, and the job's *_id arguments,
+# which join it to the API call that queued it (same clip/story/… id, seconds
+# earlier). Never records other arguments. A failed insert is only printed.
+
+def _record_job(kind: str, ids: dict, started: float, error: str | None) -> None:
+    import time
+    try:
+        try:
+            call_id = modal.current_function_call_id()
+        except Exception:  # noqa: BLE001 — not inside a Modal call (tests, .local)
+            call_id = None
+        _supabase().table("api_events").insert({
+            "source": "job",
+            "route": f"job:{kind}",
+            "method": "JOB",
+            "status": 500 if error else 200,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "request_id": call_id,
+            "caller_kind": "worker",
+            "client": "modal",
+            "ids": ids or None,
+            "error": error,
+        }).execute()
+    except Exception as exc:  # noqa: BLE001 — logging must never fail a job
+        print(f"[usage] job log failed for {kind}: {type(exc).__name__}: {exc}")
+
+
+def _job_usage(kind: str):
+    import functools
+    import inspect
+
+    def deco(fn):
+        sig = inspect.signature(fn)
+
+        def _ids(args, kwargs) -> dict:
+            try:
+                bound = sig.bind_partial(*args, **kwargs).arguments
+            except TypeError:
+                return {}
+            return {
+                k: v[:100] for k, v in bound.items()
+                if k.endswith("_id") and isinstance(v, str)
+            }
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            import time
+            started = time.monotonic()
+            try:
+                result = fn(*args, **kwargs)
+            except BaseException as exc:
+                _record_job(kind, _ids(args, kwargs), started,
+                            f"{type(exc).__name__}: {exc}"[:300])
+                raise
+            _record_job(kind, _ids(args, kwargs), started, None)
+            return result
+
+        return wrapper
+
+    return deco
+
+
 def _load_words(project_id: str) -> list[dict]:
     """Read the project's aligned word list from merged.json in R2.
 
@@ -439,6 +506,7 @@ def _transcribe_audio(audio_path: Path, label: str, *,
 
 
 @app.function(image=image, secrets=secrets, timeout=3600)
+@_job_usage("transcribe")
 def _transcribe_worker(clip_id: str) -> None:
     """Downloads clip from R2, extracts audio, transcribes, writes result."""
     sb = _supabase()
@@ -885,6 +953,7 @@ async def align_and_merge(request: Request) -> JSONResponse:
 
 
 @app.function(image=align_image, secrets=secrets, timeout=1800)
+@_job_usage("align")
 def _align_worker(
     project_id: str,
     num_speakers: int | None = None,
@@ -1253,6 +1322,7 @@ def _song_anchor_words(sb, r2, bucket: str, song: dict, audio_path: Path,
 
 
 @app.function(image=lyric_image, secrets=secrets, timeout=1800)
+@_job_usage("align_lyrics")
 def _align_lyrics_worker(alignment_id: str) -> None:
     """Force-align known lyrics to a clip's audio, or to a song master.
 
@@ -1631,6 +1701,7 @@ async def generate_stories(request: Request) -> JSONResponse:
 
 
 @app.function(image=gen_image, secrets=secrets, timeout=300)
+@_job_usage("generate")
 def _generate_worker(project_id: str, round_id: str) -> None:
     """Story generation worker (P2-02).
 
@@ -2392,6 +2463,7 @@ def _queue_visual_analyses(clip_ids: list[str] | None = None) -> dict:
 # Modal several times an hour on busy days, so an hourly Period never fired.
 @app.function(image=analyze_image, secrets=secrets, timeout=300,
               schedule=modal.Cron("17 * * * *"))
+@_job_usage("visual_backfill")
 def visual_backfill() -> None:
     """Hourly (at :17): fill in descriptions for clips whose analysis never
     finished (e.g. it failed while the Gemini account was out of credit)."""
@@ -2399,6 +2471,7 @@ def visual_backfill() -> None:
 
 
 @app.function(image=analyze_image, secrets=secrets, timeout=1800)
+@_job_usage("analyze")
 def _analyze_worker(analysis_id: str) -> None:
     """Visual analysis worker (VIS-01).
 
@@ -3120,6 +3193,7 @@ async def analyze_quality(request: Request) -> JSONResponse:
 
 
 @app.function(image=quality_image, secrets=secrets, timeout=1800)
+@_job_usage("quality")
 def _quality_worker(signal_id: str) -> None:
     """Technical-quality QC worker (PERCEPTION T1).
 
@@ -3284,6 +3358,7 @@ async def analyze_motion(request: Request) -> JSONResponse:
 
 
 @app.function(image=motion_image, secrets=secrets, timeout=1800)
+@_job_usage("motion")
 def _motion_worker(signal_id: str) -> None:
     """Camera-motion / shot-dynamics worker (PERCEPTION T2).
 
@@ -3513,6 +3588,7 @@ async def embed_clip(request: Request) -> JSONResponse:
     image=embed_image, secrets=secrets,
     volumes={EMBED_CACHE_DIR: embed_cache}, timeout=1800,
 )
+@_job_usage("embed")
 def _embed_worker(signal_id: str) -> None:
     """Clip-embedding worker (PERCEPTION T4).
 
@@ -3831,12 +3907,14 @@ async def detect_objects(request: Request) -> JSONResponse:
 
 
 @app.function(image=detection_image, secrets=secrets, timeout=1800)
+@_job_usage("detect")
 def _detect_worker(signal_id: str) -> None:
     """Closed-set (YOLOv8n/COCO) detection worker — CPU. See `_run_detect`."""
     _run_detect(signal_id)
 
 
 @app.function(image=detection_image_open, secrets=secrets, timeout=1800, gpu="T4")
+@_job_usage("detect_open")
 def _detect_worker_open(signal_id: str) -> None:
     """Open-vocab (OWLv2) detection worker — GPU. See `_run_detect`."""
     _run_detect(signal_id)
@@ -4236,6 +4314,7 @@ async def render_story(request: Request) -> JSONResponse:
     timeout=1800,
     volumes={RENDER_CACHE_DIR: render_cache},
 )
+@_job_usage("render")
 def _render_worker(story_id: str) -> None:
     """Render worker (P1-11).
 
@@ -4599,6 +4678,7 @@ async def align_music(request: Request) -> JSONResponse:
     timeout=1800,
     volumes={RENDER_CACHE_DIR: render_cache},
 )
+@_job_usage("align_music")
 def _align_music_worker(alignment_id: str) -> None:
     """Locate a clip's footage window inside a song and store the footage↔song
     mapping on the clip_alignments row. Durable, reusable metadata: `song_start`
@@ -4807,6 +4887,7 @@ async def analyze_clip_audio(request: Request) -> JSONResponse:
 
 
 @app.function(image=audio_viz_image, secrets=secrets, timeout=600)
+@_job_usage("analyze_clip_audio")
 def _analyze_clip_audio_worker(clip_id: str) -> None:
     """Extract audio proxy + waveform + VAD curve for one clip; store in R2.
 
@@ -5074,6 +5155,7 @@ def _ingest_archive(sb, r2, bucket: str, item: dict, project_id: str, zip_path: 
 # Big archives (multi-GB Takeout parts): download + unpack + upload can take a
 # while, so allow up to 3 hours. Disk use is the zip plus one video at a time.
 @app.function(image=image, secrets=secrets, timeout=3 * 3600)
+@_job_usage("ingest")
 def _ingest_worker(
     item_id: str, project_id: str, access_token: str, retention: str, folder: str = ""
 ) -> None:
@@ -5180,7 +5262,17 @@ def _ingest_worker(
                 print(f"[ingest] duplicate delete error: {exc}")
 
 
+@app.function(image=image, secrets=secrets, timeout=300, schedule=modal.Cron("23 4 * * *"))
+def usage_maintenance() -> dict:
+    """Daily (04:23 UTC): roll API usage into api_usage_daily and delete raw
+    api_events rows older than 90 days (SQL in the api_usage migration)."""
+    out = _supabase().rpc("api_usage_maintain", {"p_days": 3}).execute().data
+    print(f"[usage] maintenance: {out}")
+    return out
+
+
 @app.function(image=image, secrets=secrets, timeout=600, schedule=modal.Cron("*/15 * * * *"))
+@_job_usage("dropbox_poll")
 def dropbox_poll() -> None:
     """Safety net for missed Dropbox webhooks: ask Vercel to sync every source."""
     import httpx
@@ -5226,6 +5318,7 @@ def _proxy_cmd(src: Path, out: Path) -> list[str]:
 
 
 @app.function(image=image, secrets=secrets, timeout=3600, cpu=4.0)
+@_job_usage("proxy")
 def _proxy_worker(clip_id: str) -> None:
     sb = _supabase()
     r2 = _r2()
@@ -5253,6 +5346,7 @@ def _proxy_worker(clip_id: str) -> None:
 
 
 @app.function(image=image, secrets=secrets, timeout=1800, schedule=modal.Cron("47 * * * *"))
+@_job_usage("proxy_backfill")
 def proxy_backfill(limit: int = 25) -> int:
     """Make proxies for clips that lack one: song-synced clips first."""
     sb = _supabase()

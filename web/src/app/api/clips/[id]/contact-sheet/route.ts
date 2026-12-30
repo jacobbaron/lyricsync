@@ -9,6 +9,7 @@ import {
   writeCache,
 } from "@/lib/perception/modal";
 import { ContactSheetQuery } from "./schemas";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -23,7 +24,7 @@ export const maxDuration = 300;
 
 const SHEET_TTL = 3600;
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -113,3 +114,5 @@ export async function GET(
     cached: false,
   });
 }
+
+export const GET = withUsage("/api/clips/[id]/contact-sheet", "GET", handleGET);

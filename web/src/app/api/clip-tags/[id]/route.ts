@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,7 @@ async function decide(request: Request, id: string, body: z.infer<typeof Body>) 
   return NextResponse.json({ clip_tag: data });
 }
 
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -58,7 +59,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   return decide(request, id, parsed.data);
 }
 
-export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleDELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   return decide(request, id, { status: "rejected" });
 }
+
+export const PATCH = withUsage("/api/clip-tags/[id]", "PATCH", handlePATCH);
+export const DELETE = withUsage("/api/clip-tags/[id]", "DELETE", handleDELETE);

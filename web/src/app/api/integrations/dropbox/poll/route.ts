@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { createServiceClient } from "@/lib/supabase/service";
 import { syncAll, syncSource } from "@/lib/dropbox/sync";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export const maxDuration = 300;
 //  * x-webhook-secret (Modal's 15-minute schedule): sync every connected source
 //    — the safety net for a missed webhook.
 //  * signed-in person / API key ("Check now"): sync only their own sources.
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const sb = createServiceClient();
   const secret = request.headers.get("x-webhook-secret");
   const expected = process.env.MODAL_WEBHOOK_SECRET;
@@ -30,3 +31,5 @@ export async function POST(request: Request) {
   for (const s of sources ?? []) results.push(await syncSource(sb, s.id as string));
   return NextResponse.json({ results });
 }
+
+export const POST = withUsage("/api/integrations/dropbox/poll", "POST", handlePOST);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { startSongSync } from "@/lib/songs/sync";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ export const runtime = "nodejs";
 //
 // Returns 202 { queued: [{clipId, alignmentId}], skipped: [{clipId, reason}] }.
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -50,3 +51,5 @@ export async function POST(
     );
   }
 }
+
+export const POST = withUsage("/api/songs/[id]/sync", "POST", handlePOST);

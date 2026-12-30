@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,7 @@ export const runtime = "nodejs";
 //
 // See docs/timeline_editing.md for the op vocabulary and timeline schema.
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -96,3 +97,5 @@ export async function POST(
   }));
   return NextResponse.json(payload, { status: upstream.status });
 }
+
+export const POST = withUsage("/api/stories/[id]/edit", "POST", handlePOST);

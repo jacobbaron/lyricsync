@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -7,7 +8,7 @@ export const runtime = "nodejs";
 // Revokes one of the caller's keys (sets revoked_at). RLS ensures a user can
 // only revoke their own keys. Revocation takes effect immediately — resolveAuth
 // rejects any key with revoked_at set.
-export async function DELETE(
+async function handleDELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -32,3 +33,5 @@ export async function DELETE(
   }
   return NextResponse.json({ status: "revoked" });
 }
+
+export const DELETE = withUsage("/api/keys/[id]", "DELETE", handleDELETE);

@@ -3,13 +3,14 @@ import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { SONG_STATUSES, getCatalogSong } from "@/lib/catalog/data";
 import { presignDownload } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/catalog/songs/[id] ─────────────────────────────────────────────
 // One song: current lyrics (raw + parsed lines + sung text), its audio files
 // (with ~1h signed playback URLs) and the clips it's linked to.
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -45,7 +46,7 @@ const Patch = z
   .partial()
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -72,3 +73,6 @@ export async function PATCH(
   if (!data) return NextResponse.json({ error: "Song not found" }, { status: 404 });
   return NextResponse.json({ song: data });
 }
+
+export const GET = withUsage("/api/catalog/songs/[id]", "GET", handleGET);
+export const PATCH = withUsage("/api/catalog/songs/[id]", "PATCH", handlePATCH);

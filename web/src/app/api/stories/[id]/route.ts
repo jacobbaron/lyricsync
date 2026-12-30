@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { deleteObjects } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/stories/[id] ──────────────────────────────────────────────────
 // Returns story status, error_message, and (when done) render_r2_key.
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -43,7 +44,7 @@ export async function GET(
 // untitled and show as "Untitled cut" in the web list — be labeled after the
 // fact. Body: { title?: string | null, description?: string | null }.
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -103,7 +104,7 @@ export async function PATCH(
 // Only error-status stories are deletable: generating/rendering rows have a
 // worker attached, and done rows are kept as the project's output history.
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -141,3 +142,7 @@ export async function DELETE(
 
   return new NextResponse(null, { status: 204 });
 }
+
+export const GET = withUsage("/api/stories/[id]", "GET", handleGET);
+export const PATCH = withUsage("/api/stories/[id]", "PATCH", handlePATCH);
+export const DELETE = withUsage("/api/stories/[id]", "DELETE", handleDELETE);

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { loadTags, pathOf } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/librarian/runs/{id} ────────────────────────────────────────────
 // One run with everything it proposed, grouped by clip, with current status.
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -54,3 +55,5 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   });
   return NextResponse.json({ run, clips: out });
 }
+
+export const GET = withUsage("/api/librarian/runs/[id]", "GET", handleGET);

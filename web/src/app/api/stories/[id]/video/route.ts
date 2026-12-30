@@ -1,5 +1,6 @@
 import { resolveAuth } from "@/lib/auth/resolve";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ function r2Client() {
 // Authenticated same-origin proxy for the rendered MP4.
 // Lets the browser fetch() the video as a blob without hitting R2 CORS restrictions
 // (R2 presigned URLs work for <video src> but not fetch() — no CORS headers).
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -60,3 +61,5 @@ export async function GET(
 
   return new Response(r2res.Body.transformToWebStream(), { headers });
 }
+
+export const GET = withUsage("/api/stories/[id]/video", "GET", handleGET);

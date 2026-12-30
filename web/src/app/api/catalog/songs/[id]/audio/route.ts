@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ const Body = z.object({
   stem_type: z.string().trim().max(60).nullable().optional(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -49,3 +50,5 @@ export async function POST(
   if (!data) return NextResponse.json({ error: "Audio file not found" }, { status: 404 });
   return NextResponse.json({ audio: data });
 }
+
+export const POST = withUsage("/api/catalog/songs/[id]/audio", "POST", handlePOST);

@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,7 @@ const DEPRECATED_VARIANTS = new Set([
   "grounded",
 ]);
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -152,3 +153,5 @@ export async function POST(
     { status: 202, headers },
   );
 }
+
+export const POST = withUsage("/api/clips/[id]/analyze", "POST", handlePOST);

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { deleteObjects } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -38,7 +39,7 @@ export async function GET(
 // project row is removed. The DB cascade (ON DELETE CASCADE) drops the child
 // clips/stories/rounds/feedback/visual_analyses rows. This is irreversible.
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -105,3 +106,6 @@ export async function DELETE(
 
   return new NextResponse(null, { status: 204 });
 }
+
+export const GET = withUsage("/api/projects/[id]", "GET", handleGET);
+export const DELETE = withUsage("/api/projects/[id]", "DELETE", handleDELETE);

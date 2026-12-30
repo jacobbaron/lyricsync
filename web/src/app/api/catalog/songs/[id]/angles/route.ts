@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { loadMulticamSong } from "@/lib/songs/multicam";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -9,7 +10,7 @@ export const runtime = "nodejs";
 // every synced phone video grouped by take, each with its offset onto the
 // bounce (song_t = clip_t + offset) and a signed playback URL (the small
 // proxy when one exists). See docs/multicam.md.
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -17,3 +18,5 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (!song) return NextResponse.json({ error: "Song not found" }, { status: 404 });
   return NextResponse.json({ song });
 }
+
+export const GET = withUsage("/api/catalog/songs/[id]/angles", "GET", handleGET);

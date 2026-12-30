@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -30,7 +31,7 @@ function sleep(ms: number) {
 // dozens of concurrent containers at once.
 const SPAWN_DELAY_MS = 400;
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -191,3 +192,5 @@ export async function POST(
     already_done: alreadyDone,
   });
 }
+
+export const POST = withUsage("/api/projects/[id]/embed-all", "POST", handlePOST);

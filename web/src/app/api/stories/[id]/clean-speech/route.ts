@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -23,7 +24,7 @@ export const runtime = "nodejs";
 //   200 { item_id, revision, plan, duration_secs, timeline }
 //   400 { detail: "<planner/validation error written for the LLM caller>" }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -105,3 +106,5 @@ export async function POST(
   }));
   return NextResponse.json(payload, { status: upstream.status });
 }
+
+export const POST = withUsage("/api/stories/[id]/clean-speech", "POST", handlePOST);

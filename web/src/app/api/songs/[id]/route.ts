@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { deleteObjects } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,7 @@ export const runtime = "nodejs";
 // whose music bed is this song have the bed cleared (not re-rendered), so the
 // next render doesn't fail on a missing song.
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -50,3 +51,5 @@ export async function DELETE(
 
   return new NextResponse(null, { status: 204 });
 }
+
+export const DELETE = withUsage("/api/songs/[id]", "DELETE", handleDELETE);

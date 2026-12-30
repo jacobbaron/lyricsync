@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -19,7 +20,7 @@ const Body = z.object({
   section: z.string().trim().max(60).nullable().optional(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -76,3 +77,5 @@ export async function POST(
   }
   return NextResponse.json({ link: data }, { status: 201 });
 }
+
+export const POST = withUsage("/api/catalog/songs/[id]/clips", "POST", handlePOST);

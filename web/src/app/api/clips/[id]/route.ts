@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { deleteObjects, deletePrefix, getObjectText, putObjectJson } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ const PatchBody = z.union([
   z.object({ visual_description: z.string().trim().min(1).max(1000) }),
 ]);
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -105,7 +106,7 @@ async function storiesUsingClip(
   return [...found.values()];
 }
 
-export async function DELETE(
+async function handleDELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -175,3 +176,6 @@ export async function DELETE(
 
   return new NextResponse(null, { status: 204 });
 }
+
+export const PATCH = withUsage("/api/clips/[id]", "PATCH", handlePATCH);
+export const DELETE = withUsage("/api/clips/[id]", "DELETE", handleDELETE);

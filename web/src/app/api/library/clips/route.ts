@@ -7,6 +7,7 @@ import {
   type SortKey,
   type TextMatch,
 } from "@/lib/library/browse";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -44,7 +45,7 @@ function num(v: string | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { supabase } = auth;
@@ -105,3 +106,5 @@ export async function GET(request: Request) {
   }
   return NextResponse.json(body);
 }
+
+export const GET = withUsage("/api/library/clips", "GET", handleGET);

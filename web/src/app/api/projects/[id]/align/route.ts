@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -108,3 +109,5 @@ export async function POST(
 
   return NextResponse.json({ status: "accepted" }, { status: 202 });
 }
+
+export const POST = withUsage("/api/projects/[id]/align", "POST", handlePOST);

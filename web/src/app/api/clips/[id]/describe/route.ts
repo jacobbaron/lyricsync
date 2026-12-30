@@ -8,6 +8,7 @@ import {
   writeCache,
 } from "@/lib/perception/modal";
 import { DescribeBody } from "./schemas";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 // Gemini trim + upload + generate can take a while on a long source download.
@@ -22,7 +23,7 @@ export const maxDuration = 300;
 //
 // API-key callable (Authorization: Bearer lsk_…).
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -115,3 +116,5 @@ export async function POST(
     cached: false,
   });
 }
+
+export const POST = withUsage("/api/clips/[id]/describe", "POST", handlePOST);

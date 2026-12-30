@@ -4,6 +4,7 @@ import { resolveAuth } from "@/lib/auth/resolve";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getObjectText, putObjectJson } from "@/lib/r2/client";
 import { windowTranscript } from "@/lib/search/transcriptWindows";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -69,7 +70,7 @@ function wordsFrom(data: RawTranscript): Array<{ word: string; start: number; en
 // is preserved but not wired into the automatic pipeline. Re-enable it by
 // changing StatusPoller to call /align instead of /merge when needed.
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -387,3 +388,5 @@ export async function POST(
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
+
+export const POST = withUsage("/api/projects/[id]/merge", "POST", handlePOST);

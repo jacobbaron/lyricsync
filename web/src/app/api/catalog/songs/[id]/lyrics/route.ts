@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { addLyricSheet } from "@/lib/catalog/data";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/catalog/songs/[id]/lyrics ──────────────────────────────────────
 // Every lyric version, newest first. `is_current` marks the one in use.
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -31,7 +32,7 @@ const Body = z.object({
   source: z.enum(["human", "transcript_draft", "agent"]).optional(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -63,3 +64,6 @@ export async function POST(
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = withUsage("/api/catalog/songs/[id]/lyrics", "GET", handleGET);
+export const POST = withUsage("/api/catalog/songs/[id]/lyrics", "POST", handlePOST);

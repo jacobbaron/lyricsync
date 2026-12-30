@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { clipContexts, libraryContext, loadLibrary, loadTags, queueClipIds } from "@/lib/librarian/context";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
 //   ?clip_ids=a,b     exactly these clips (e.g. a re-run)
 //   ?library_id=…     (default: caller's oldest library)
 // Empty `clips` = nothing new today.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { supabase } = auth;
@@ -39,3 +40,5 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = withUsage("/api/librarian/queue", "GET", handleGET);
