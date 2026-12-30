@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { startSongSync } from "@/lib/songs/sync";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,7 @@ const Body = z
   .object({ durationSecs: z.number().positive().max(36000).optional() })
   .default({});
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -74,3 +75,5 @@ export async function POST(
 
   return NextResponse.json({ songId, status: "ready", sync });
 }
+
+export const POST = withUsage("/api/songs/[id]/complete", "POST", handlePOST);

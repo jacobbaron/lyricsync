@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { getObjectText, presignDownload } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 
 const AUDIO_TTL = 3600;
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -56,3 +57,5 @@ export async function GET(
     analysis,
   });
 }
+
+export const GET = withUsage("/api/clips/[id]/audio", "GET", handleGET);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { loadLibrary } from "@/lib/librarian/context";
 import { TAG_COLUMNS, TAG_KINDS, buildTree, loadTags, resolveTagPath } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 // name, kind, definition, aliases, status, merged_into, path, approved_count,
 // proposed_count, children[]}. Counts are clip_tags on that exact tag.
 //   ?library_id=…  (default: caller's oldest library)
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { supabase } = auth;
@@ -56,7 +57,7 @@ const CreateBody = z.object({
   propose: z.boolean().optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const parsed = CreateBody.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body", issues: parsed.error.issues }, { status: 400 });
@@ -94,3 +95,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = withUsage("/api/tags", "GET", handleGET);
+export const POST = withUsage("/api/tags", "POST", handlePOST);

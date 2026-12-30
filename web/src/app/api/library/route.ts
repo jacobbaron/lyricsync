@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/library ────────────────────────────────────────────────────────
 // The libraries the caller belongs to, with members and roles. The first one
 // (oldest) is the default for new songs and uploads.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { data, error } = await auth.supabase
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
 // Rename a library (owners/editors).
 const Patch = z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(200) });
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const parsed = Patch.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body", issues: parsed.error.issues }, { status: 400 });
@@ -48,3 +49,6 @@ export async function PATCH(request: Request) {
   if (!data) return NextResponse.json({ error: "Library not found" }, { status: 404 });
   return NextResponse.json({ library: data });
 }
+
+export const GET = withUsage("/api/library", "GET", handleGET);
+export const PATCH = withUsage("/api/library", "PATCH", handlePATCH);

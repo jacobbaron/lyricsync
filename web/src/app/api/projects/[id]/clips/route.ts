@@ -6,6 +6,7 @@ import {
   presignClipUpload,
   UPLOAD_URL_TTL_SECONDS,
 } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ function extensionFromFilename(filename: string): string {
   return filename.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -95,3 +96,5 @@ export async function POST(
     { status: 201 },
   );
 }
+
+export const POST = withUsage("/api/projects/[id]/clips", "POST", handlePOST);

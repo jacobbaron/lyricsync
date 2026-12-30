@@ -180,7 +180,12 @@ BASE="${LYRICSYNC_BASE_URL%/}"        # may have a trailing slash — strip it
 curl -sS -H "Authorization: Bearer $LYRICSYNC_API_KEY" "$BASE/api/clips/$CLIP/visual"
 ```
 `LYRICSYNC_API_KEY` (an `lsk_…` bearer token) and `LYRICSYNC_BASE_URL` are
-exported in web sessions — no setup. Two ways in: the **REST API** (real code
+exported in web sessions — no setup. **Tag your calls** so usage logging can tell
+agents apart: add `-H "X-LyricSync-Client: claude-code" -H "X-LyricSync-Session:
+${CLAUDE_CODE_REMOTE_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}"` (librarian runs use
+client `librarian`). Every call is logged to `api_events` (shape only, never
+bodies/lyrics/search text); `GET /api/usage/summary?days=7` reports it. See
+`docs/usage_logging.md`. Two ways in: the **REST API** (real code
 paths — prefer for writes/renders) or **Supabase MCP** `execute_sql`
 (project_id `ywfdqggvqrapwvxdzrfi`) for direct reads/bulk queries.
 
@@ -491,6 +496,15 @@ screen instead of the face, it's a blurry pan, it's sideways/letterboxed).
   for a Gemini read of a sub-range. (Only fall back to render→`signed-url`→
   download→`imageio-ffmpeg` extract when you need to inspect a *rendered* cut.)
 - **Deliver:** the signed `download_url` as a one-click Markdown link.
+
+## Usage logging (api_events)
+
+Every API route is exported through `withUsage(...)` (`web/src/lib/usage/log.ts`)
+and every Modal worker / scheduled job has `@_job_usage("<kind>")` under its
+`@app.function`. **New routes must use the wrapper** —
+`export const GET = withUsage("/api/<path>", "GET", handleGET);` — or CI
+(`npm run check:usage`) fails; new workers should get the decorator. Details,
+privacy rules and the summary endpoint: `docs/usage_logging.md`.
 
 ## Gotchas
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { TAG_KINDS, loadTags, resolveTagPath, type TagRow } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -41,7 +42,7 @@ const Body = z.object({
     .default([]),
 });
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -179,3 +180,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 function songStatus(s: "approved" | "rejected") {
   return s === "approved" ? "confirmed" : "rejected";
 }
+
+export const POST = withUsage("/api/librarian/runs/[id]/review", "POST", handlePOST);

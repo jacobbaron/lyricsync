@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 // the full timeline snapshots to keep the payload small. Reinstate one with
 // POST /api/stories/[id]/edit { restore_revision: n }.
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -46,3 +47,5 @@ export async function GET(
     revisions: revisions ?? [],
   });
 }
+
+export const GET = withUsage("/api/stories/[id]/revisions", "GET", handleGET);

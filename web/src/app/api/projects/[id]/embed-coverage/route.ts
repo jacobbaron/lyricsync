@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,7 @@ export const runtime = "nodejs";
 // API-key callable (Authorization: Bearer lsk_...).
 // Response: { total_clips, embedded, missing: [clip_id, ...] }
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -71,3 +72,5 @@ export async function GET(
     missing,
   });
 }
+
+export const GET = withUsage("/api/projects/[id]/embed-coverage", "GET", handleGET);

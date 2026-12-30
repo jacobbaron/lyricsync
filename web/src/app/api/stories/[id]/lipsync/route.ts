@@ -9,6 +9,7 @@ import {
   triggerRender,
   videoItems,
 } from "@/lib/songs/bed";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -29,7 +30,7 @@ export const runtime = "nodejs";
 
 const Body = z.object({ item_id: z.string().min(1) });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -122,3 +123,5 @@ export async function POST(
     song_start: newBed.song_start,
   });
 }
+
+export const POST = withUsage("/api/stories/[id]/lipsync", "POST", handlePOST);

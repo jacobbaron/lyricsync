@@ -8,6 +8,7 @@ import {
   readCache,
   writeCache,
 } from "@/lib/perception/modal";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -764,7 +765,7 @@ async function hybridSearch(
   return NextResponse.json(body);
 }
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -942,3 +943,5 @@ export async function GET(request: Request) {
 
   return NextResponse.json({ query: q, terms, count: results.length, results, facets, mode: "keyword" });
 }
+
+export const GET = withUsage("/api/search", "GET", handleGET);

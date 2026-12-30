@@ -9,6 +9,7 @@ import {
   writeCache,
 } from "@/lib/perception/modal";
 import { FramesQuery } from "./schemas";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,7 @@ export const runtime = "nodejs";
 
 const FRAME_TTL = 3600;
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -101,3 +102,5 @@ export async function GET(
 
   return NextResponse.json({ clip_id: clipId, frames, cached: false });
 }
+
+export const GET = withUsage("/api/clips/[id]/frames", "GET", handleGET);

@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "backfill:search-docs": "node --experimental-strip-types scripts/backfill-search-docs.ts",
-    "eval:search": "node --experimental-strip-types scripts/search-eval.ts"
+    "eval:search": "node --experimental-strip-types scripts/search-eval.ts",
+    "test": "node --experimental-strip-types --test scripts/usage.test.ts",
+    "check:usage": "node scripts/check-usage-coverage.mjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",

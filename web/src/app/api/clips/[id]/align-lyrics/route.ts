@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { currentSungText } from "@/lib/catalog/data";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -29,7 +30,7 @@ const Body = z.object({
   catalog_song_id: z.string().uuid().optional(),
 }).refine((b) => b.lyrics || b.catalog_song_id, "Give lyrics or catalog_song_id");
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -107,7 +108,7 @@ export async function POST(
 
 // ── GET /api/clips/[id]/align-lyrics ────────────────────────────────────────
 // List this clip's lyric alignments (poll for status/result), newest first.
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -130,3 +131,6 @@ export async function GET(
 
   return NextResponse.json({ alignments: data ?? [] });
 }
+
+export const GET = withUsage("/api/clips/[id]/align-lyrics", "GET", handleGET);
+export const POST = withUsage("/api/clips/[id]/align-lyrics", "POST", handlePOST);

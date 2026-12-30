@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 //
 // API-key callable (Authorization: Bearer lsk_...).
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -90,3 +91,5 @@ export async function POST(
     { status: 202 },
   );
 }
+
+export const POST = withUsage("/api/clips/[id]/embed", "POST", handlePOST);

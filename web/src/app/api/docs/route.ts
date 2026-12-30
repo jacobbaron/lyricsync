@@ -1,3 +1,4 @@
+import { withUsage } from "@/lib/usage/log";
 export const runtime = "nodejs";
 
 // ── GET /api/docs ──────────────────────────────────────────────────────────
@@ -26,8 +27,10 @@ const HTML = `<!doctype html>
   </body>
 </html>`;
 
-export async function GET() {
+async function handleGET() {
   return new Response(HTML, {
     headers: { "Content-Type": "text/html; charset=utf-8" },
   });
 }
+
+export const GET = withUsage("/api/docs", "GET", handleGET);

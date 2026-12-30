@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { TAG_COLUMNS, TAG_KINDS, loadTags, pathOf, type TagRow } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/tags/{id} ──────────────────────────────────────────────────────
 // One tag with its path and the clips on it (approved + proposed).
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -49,7 +50,7 @@ const Body = z.object({
   status: z.enum(["proposed", "active", "archived"]).optional(),
 });
 
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -96,3 +97,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
   return NextResponse.json({ tag: data });
 }
+
+export const GET = withUsage("/api/tags/[id]", "GET", handleGET);
+export const PATCH = withUsage("/api/tags/[id]", "PATCH", handlePATCH);

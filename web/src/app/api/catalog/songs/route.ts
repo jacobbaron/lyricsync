@@ -7,13 +7,14 @@ import {
   defaultLibraryId,
   listCatalogSongs,
 } from "@/lib/catalog/data";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/catalog/songs ──────────────────────────────────────────────────
 // Every song in the caller's libraries, with whether it has lyrics and how
 // many audio files and clips are linked.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -39,7 +40,7 @@ const Body = z.object({
   lyrics: z.string().max(50000).optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
@@ -79,3 +80,6 @@ export async function POST(request: Request) {
   }
   return NextResponse.json({ song, lyrics: lyricSheet }, { status: 201 });
 }
+
+export const GET = withUsage("/api/catalog/songs", "GET", handleGET);
+export const POST = withUsage("/api/catalog/songs", "POST", handlePOST);

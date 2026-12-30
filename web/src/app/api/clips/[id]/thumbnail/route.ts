@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { presignDownload } from "@/lib/r2/client";
 import { callPerception, cacheKey, readCache, writeCache } from "@/lib/perception/modal";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ export const runtime = "nodejs";
 
 const TTL = 3600;
 
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id: clipId } = await context.params;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -54,3 +55,5 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
 }
+
+export const GET = withUsage("/api/clips/[id]/thumbnail", "GET", handleGET);

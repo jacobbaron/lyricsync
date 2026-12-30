@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { TAG_KINDS, loadTags, pathOf, resolveTagPath } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
 // ── GET /api/clips/{id}/tags ────────────────────────────────────────────────
 // A clip's tags (approved and proposed; ?include_rejected=1 adds rejected)
 // with full paths, plus its song links.
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -75,7 +76,7 @@ const AddBody = z.object({
     .optional(),
 });
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const parsed = AddBody.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -145,3 +146,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = withUsage("/api/clips/[id]/tags", "GET", handleGET);
+export const POST = withUsage("/api/clips/[id]/tags", "POST", handlePOST);

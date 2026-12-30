@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { presignDownload } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,7 @@ export const runtime = "nodejs";
 // Response: { clip: {...}, signals: [{ id, kind, status, result, sidecar_url,
 //   error, created_at }] }
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -68,3 +69,5 @@ export async function GET(
 
   return NextResponse.json({ clip, signals });
 }
+
+export const GET = withUsage("/api/clips/[id]/signals", "GET", handleGET);

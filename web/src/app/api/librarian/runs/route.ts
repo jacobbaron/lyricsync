@@ -3,6 +3,7 @@ import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { loadLibrary } from "@/lib/librarian/context";
 import { TAG_KINDS, loadTags, resolveTagPath } from "@/lib/librarian/tags";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 
 // ── GET /api/librarian/runs ─────────────────────────────────────────────────
 // Recent runs, newest first. ?status=open for ones still waiting on review.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const status = new URL(request.url).searchParams.get("status");
@@ -84,7 +85,7 @@ const Body = z.object({
   dry_run: z.boolean().optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body", issues: parsed.error.issues }, { status: 400 });
@@ -276,3 +277,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = withUsage("/api/librarian/runs", "GET", handleGET);
+export const POST = withUsage("/api/librarian/runs", "POST", handlePOST);

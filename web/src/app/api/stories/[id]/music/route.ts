@@ -8,6 +8,7 @@ import {
   triggerRender,
   videoItems,
 } from "@/lib/songs/bed";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,7 @@ const SetBody = z.object({
 const ClearBody = z.object({ song_id: z.null() });
 const Body = z.union([SetBody, ClearBody]);
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -133,3 +134,5 @@ export async function POST(
     song_start_source: songStartSource,
   });
 }
+
+export const POST = withUsage("/api/stories/[id]/music", "POST", handlePOST);

@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { authorizeUrl, dropboxConfig, redirectUri, signState } from "@/lib/dropbox/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // GET /api/integrations/dropbox/connect — start OAuth. Browser session only.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const origin = new URL(request.url).origin;
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.redirect(`${origin}/login`);
@@ -28,3 +29,5 @@ export async function GET(request: Request) {
   });
   return res;
 }
+
+export const GET = withUsage("/api/integrations/dropbox/connect", "GET", handleGET);

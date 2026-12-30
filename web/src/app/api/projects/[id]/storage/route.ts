@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { headObjectSize } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -32,7 +33,7 @@ function emptyCategory(): Category {
   return { bytes: 0, count: 0 };
 }
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -146,3 +147,5 @@ export async function GET(
     renders,
   });
 }
+
+export const GET = withUsage("/api/projects/[id]/storage", "GET", handleGET);

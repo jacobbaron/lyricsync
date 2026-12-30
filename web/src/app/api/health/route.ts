@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 // Never cache: a cached 200 would keep reporting healthy through an outage.
@@ -24,7 +25,7 @@ const DB_TIMEOUT_MS = 5_000;
 // Doubles as the keep-warm target for .github/workflows/keep-warm.yml: the
 // read below is the database activity that resets Supabase's free-tier idle
 // timer.
-export async function GET() {
+async function handleGET() {
   const startedAt = Date.now();
 
   try {
@@ -60,3 +61,5 @@ export async function GET() {
     );
   }
 }
+
+export const GET = withUsage("/api/health", "GET", handleGET);

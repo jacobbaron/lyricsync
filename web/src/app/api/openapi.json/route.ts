@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildOpenApiDocument } from "@/lib/openapi/document";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -8,9 +9,11 @@ export const runtime = "nodejs";
 // schemas (single source of truth). Public — the spec describes the auth, it
 // doesn't expose data. Cached briefly; it only changes on deploy.
 
-export async function GET() {
+async function handleGET() {
   const doc = buildOpenApiDocument();
   return NextResponse.json(doc, {
     headers: { "Cache-Control": "public, max-age=300" },
   });
 }
+
+export const GET = withUsage("/api/openapi.json", "GET", handleGET);

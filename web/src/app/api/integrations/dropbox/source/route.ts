@@ -3,12 +3,13 @@ import { z } from "zod";
 import { resolveAuth } from "@/lib/auth/resolve";
 import { createServiceClient } from "@/lib/supabase/service";
 import { normalizeFolder } from "@/lib/dropbox/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // GET /api/integrations/dropbox/source — the caller's connection + recent log.
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const sb = createServiceClient();
@@ -36,7 +37,7 @@ const Patch = z.object({
 });
 
 // PATCH — change retention / target project / pause.
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = Patch.safeParse(await request.json().catch(() => null));
@@ -69,7 +70,7 @@ export async function PATCH(request: Request) {
 }
 
 // DELETE — disconnect (revokes the token at Dropbox, best-effort).
-export async function DELETE(request: Request) {
+async function handleDELETE(request: Request) {
   const auth = await resolveAuth(request);
   if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const sb = createServiceClient();
@@ -93,3 +94,7 @@ export async function DELETE(request: Request) {
   await sb.from("ingest_sources").delete().eq("id", source.id);
   return NextResponse.json({ ok: true });
 }
+
+export const GET = withUsage("/api/integrations/dropbox/source", "GET", handleGET);
+export const PATCH = withUsage("/api/integrations/dropbox/source", "PATCH", handlePATCH);
+export const DELETE = withUsage("/api/integrations/dropbox/source", "DELETE", handleDELETE);

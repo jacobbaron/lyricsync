@@ -6,6 +6,7 @@ import {
   presignClipUpload,
   UPLOAD_URL_TTL_SECONDS,
 } from "@/lib/r2/client";
+import { withUsage } from "@/lib/usage/log";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,7 @@ function extensionFromFilename(filename: string): string {
   return filename.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "") || "mp3";
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -107,7 +108,7 @@ export async function POST(
 
 const DRIFT_WARN_MS = 40; // matches modal/song_sync.py DRIFT_WARN_MS
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -178,3 +179,6 @@ export async function GET(
 
   return NextResponse.json({ songs: out });
 }
+
+export const GET = withUsage("/api/projects/[id]/songs", "GET", handleGET);
+export const POST = withUsage("/api/projects/[id]/songs", "POST", handlePOST);
